@@ -13,6 +13,7 @@ type Doc = { id: string; category: string; original_filename: string; file_size:
 // generic line for anything unexpected (the old code surfaced raw codes).
 function friendlyUploadError(code: unknown): string {
   switch (code) {
+    case "storage_unavailable": return "Storage unavailable. New document uploads are temporarily suspended.";
     case "file_too_large": return "This document is too large. Please retake the photo closer to the page, crop unnecessary background, or upload a PDF.";
     case "unsupported_media_type": return "Unsupported file type. Use PDF, JPG, PNG, HEIC or WEBP.";
     case "invalid_file_content": return "That file's contents don't match a supported document type.";
@@ -42,6 +43,7 @@ const CATEGORIES = [
 
 export function DocumentsTab({ patientId }: { patientId: string }) {
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [uploadsAvailable, setUploadsAvailable] = useState<boolean | null>(null);
   const [category, setCategory] = useState("other");
   const [busy, setBusy] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
@@ -58,12 +60,16 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
 
   async function refresh() {
     const res = await fetch(`/api/v1/patients/${patientId}/documents`, { credentials: "same-origin" });
-    if (res.ok) { const j = await res.json(); setDocs(j.documents ?? []); }
+    if (res.ok) {
+      const j = await res.json();
+      setDocs(j.documents ?? []);
+      setUploadsAvailable(j.uploadsAvailable === true);
+    } else { setUploadsAvailable(null); }
   }
   useEffect(() => { refresh(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [patientId]);
 
   async function onUpload(file: File) {
-    if (busy) return;
+    if (busy || uploadsAvailable !== true) return;
     setBusy(true); setError(null); setWarning(null); setUploadStatus("Optimising document…");
     try {
       const originalFilename = file.name;
@@ -91,6 +97,7 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
       });
       if (!initRes.ok) {
         const j = await initRes.json().catch(() => ({}));
+        if (j.error === "storage_unavailable") setUploadsAvailable(false);
         setError(friendlyUploadError(j.error));
         return;
       }
@@ -187,16 +194,18 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
   return (
     <div className="space-y-4">
       <div className="card flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        {uploadsAvailable === false ? <p role="status" className="w-full text-state-danger text-sm font-medium">Storage unavailable. New document uploads are temporarily suspended. Contact the practice administrator for the approved document capture process.</p> : null}
+        {uploadsAvailable === null ? <p role="status" className="w-full text-text-secondary text-sm">Checking storage availability…</p> : null}
         <div className="w-full sm:w-auto">
           <label className="label">Category</label>
-          <select className="input sm:w-56" value={category} onChange={(e) => setCategory(e.target.value)}>
+          <select className="input sm:w-56" value={category} disabled={uploadsAvailable !== true || busy} onChange={(e) => setCategory(e.target.value)}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{c.replace(/_/g, " ")}</option>)}
           </select>
         </div>
         <div className="w-full sm:w-auto">
           <label className="label">File (PDF, JPG, PNG, HEIC, WEBP — max 10 MB after optimisation)</label>
           <input type="file" accept="application/pdf,image/jpeg,image/png,image/heic,image/heif,image/webp"
-                 disabled={busy}
+                 disabled={busy || uploadsAvailable !== true}
                  className="block w-full max-w-full text-sm file:mr-3 file:rounded file:border file:border-border-subtle file:bg-surface-elevated file:px-3 file:py-1.5 file:text-text-primary"
                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onUpload(f); }} />
         </div>
