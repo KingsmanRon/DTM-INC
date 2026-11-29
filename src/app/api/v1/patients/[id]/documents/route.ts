@@ -16,6 +16,11 @@ export const dynamic = "force-dynamic";
 
 const BUCKET = "patient-documents";
 
+// Operational maintenance only; leave uploads available unless explicitly suspended.
+function uploadsAvailable() {
+  return process.env.DTM_DOCUMENT_UPLOADS_PAUSED !== "true";
+}
+
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireRole(["doctor", "staff"]);
@@ -28,7 +33,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       .is("archived_at", null)
       .order("uploaded_at", { ascending: false });
     if (error) return jsonError(500, "db_error", error.message);
-    return jsonOk({ documents: data });
+    return jsonOk({ documents: data, uploadsAvailable: uploadsAvailable() }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return handleRouteError(err);
   }
@@ -52,6 +57,7 @@ const InitSchema = z.object({
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireRole(["doctor", "staff"]);
+    if (!uploadsAvailable()) return jsonError(503, "storage_unavailable", "Storage unavailable. New document uploads are temporarily suspended.");
     const { id } = await params;
     const body = await parseJson(req, InitSchema);
 
