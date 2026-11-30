@@ -57,7 +57,7 @@ const InitSchema = z.object({
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireRole(["doctor", "staff"]);
-    if (!uploadsAvailable()) return jsonError(503, "storage_unavailable", "Storage unavailable. New document uploads are temporarily suspended.");
+    if (!uploadsAvailable()) return jsonError(503, "storage_unavailable", "Storage unavailable. New document uploads are temporarily unavailable. Please contact the practice administrator for assistance.");
     const { id } = await params;
     const body = await parseJson(req, InitSchema);
 
