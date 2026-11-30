@@ -13,7 +13,7 @@ type Doc = { id: string; category: string; original_filename: string; file_size:
 // generic line for anything unexpected (the old code surfaced raw codes).
 function friendlyUploadError(code: unknown): string {
   switch (code) {
-    case "storage_unavailable": return "Storage unavailable. New document uploads are temporarily suspended.";
+    case "storage_unavailable": return "Storage unavailable. New document uploads are temporarily unavailable. Please contact the practice administrator for assistance.";
     case "file_too_large": return "This document is too large. Please retake the photo closer to the page, crop unnecessary background, or upload a PDF.";
     case "unsupported_media_type": return "Unsupported file type. Use PDF, JPG, PNG, HEIC or WEBP.";
     case "invalid_file_content": return "That file's contents don't match a supported document type.";
@@ -194,7 +194,7 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
   return (
     <div className="space-y-4">
       <div className="card flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-        {uploadsAvailable === false ? <p role="status" className="w-full text-state-danger text-sm font-medium">Storage unavailable. New document uploads are temporarily suspended. Contact the practice administrator for the approved document capture process.</p> : null}
+        {uploadsAvailable === false ? <p role="status" className="w-full text-state-danger text-sm font-medium"><strong className="block">Storage unavailable</strong>New document uploads are temporarily unavailable. Please contact the practice administrator for assistance.</p> : null}
         {uploadsAvailable === null ? <p role="status" className="w-full text-text-secondary text-sm">Checking storage availability…</p> : null}
         <div className="w-full sm:w-auto">
           <label className="label">Category</label>
