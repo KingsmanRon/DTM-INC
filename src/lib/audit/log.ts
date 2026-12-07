@@ -29,7 +29,9 @@ export type AuditAction =
   | "consent_capture" | "access_denied"
   | "billing_export_generate" | "billing_export_item_update" | "billing_export_mark_returned"
   | "access_referral_received" | "access_referral_view" | "access_referral_accepted"
-  | "access_referral_declined" | "access_integration_denied";
+  | "access_referral_declined" | "access_integration_denied"
+  | "appointment_booked" | "appointment_cancelled" | "practice_closure_change"
+  | "sms_broadcast_sent";
 
 export type AuditInput = {
   actorUserId: string | null;
