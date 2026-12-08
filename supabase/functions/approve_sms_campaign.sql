@@ -19,6 +19,7 @@ declare
   v_settings public.messaging_settings%rowtype;
   v_hash text; v_count int; v_segments int; v_credits numeric;
   v_when timestamptz := greatest(coalesce(p_scheduled_for, now()), now());
+  a record;
 begin
   if v_actor is null or v_role is distinct from 'doctor' then
     raise exception 'campaign approval is restricted to the doctor' using errcode = '42501';
@@ -28,6 +29,11 @@ begin
   if c.status <> 'draft' then raise exception 'campaign is already %', c.status using errcode = 'PT409'; end if;
   if v_when > now() + interval '90 days' then
     raise exception 'schedule within 90 days' using errcode = '22023';
+  end if;
+  -- A campaign is sent within one practice day. Starting by 18:00 leaves the
+  -- worker six hours to finish before the day's window closes.
+  if (v_when at time zone 'Africa/Johannesburg')::time > time '18:00' then
+    raise exception 'campaign_starts_too_late' using errcode = '22023';
   end if;
 
   select count(*), coalesce(sum(d.segments), 0), coalesce(sum(d.estimated_credits), 0),
@@ -52,11 +58,27 @@ begin
   if v_credits > v_settings.daily_credit_limit then
     raise exception 'campaign_over_daily_limit' using errcode = 'PT422';
   end if;
+  -- It must also fit in what is left of its day and month once spending so
+  -- far, other approved campaigns, queued and claimed messages and the room
+  -- kept for service messages are counted. Serialised with the claim lock so
+  -- two approvals cannot both take the same remaining allowance.
+  perform pg_advisory_xact_lock(hashtext('sms-budget'));
+  select * into a from public.sms_campaign_allowance(v_when);
+  if a.day_committed + a.day_reserve + v_credits > a.daily_limit then
+    raise exception 'campaign_over_daily_allowance' using errcode = 'PT422',
+      detail = json_build_object('limit', a.daily_limit, 'committed', a.day_committed,
+                                 'reserve', a.day_reserve, 'campaign', v_credits)::text;
+  end if;
+  if a.month_committed + a.month_reserve + v_credits > a.monthly_limit then
+    raise exception 'campaign_over_monthly_allowance' using errcode = 'PT422',
+      detail = json_build_object('limit', a.monthly_limit, 'committed', a.month_committed,
+                                 'reserve', a.month_reserve, 'campaign', v_credits)::text;
+  end if;
 
   update public.sms_campaigns set status = 'scheduled', scheduled_for = v_when,
          approved_by = v_actor, approved_at = now(), approved_snapshot_sha256 = v_hash
    where id = c.id;
-  update public.sms_dispatches set status = 'queued', send_after = v_when, updated_at = now()
+  update public.sms_dispatches set status = 'queued', send_after = v_when, send_before = a.day_end, updated_at = now()
    where campaign_id = c.id and status = 'draft';
 
   perform public.enqueue_record_mutation_audit(v_actor, v_role, 'sms_campaign_approved', 'sms_campaign', c.id, null,

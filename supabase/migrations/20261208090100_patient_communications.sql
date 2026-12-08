@@ -339,6 +339,10 @@ create table if not exists public.sms_dispatches (
                           ('draft', 'queued', 'claimed', 'submitted', 'sent', 'delivered', 'failed',
                            'unknown', 'needs_review', 'cancelled', 'suppressed', 'stale')),
   send_after            timestamptz not null default now(),
+  -- Campaign messages only: the end of the approved send day. A message still
+  -- queued then is settled as stale (send_window_closed) instead of spilling
+  -- into the next day's budget.
+  send_before           timestamptz,
   attempts              int not null default 0,
   max_attempts          int not null default 3 check (max_attempts between 1 and 5),
   claim_token           uuid,
@@ -602,6 +606,93 @@ $$;
 revoke all on function public.sms_spend_status() from public, anon;
 grant execute on function public.sms_spend_status() to service_role, authenticated;
 
+-- What a campaign starting at p_when competes with, for its practice day and
+-- month. committed = credits already claimed in the window (as in
+-- sms_spend_status) + messages queued for the window, including any backlog
+-- that is already due, other approved campaigns and outstanding claims that
+-- have not expired. reserve = room kept for service messages that are not
+-- queued yet: the busier of the peak non-campaign day of the last 14 days and
+-- the reminders due that day for appointments already booked (day); the
+-- average non-campaign day for each day left in the month (month).
+create or replace function public.sms_campaign_allowance(p_when timestamptz)
+returns table (day_start timestamptz, day_end timestamptz,
+               daily_limit numeric, day_committed numeric, day_reserve numeric,
+               monthly_limit numeric, month_committed numeric, month_reserve numeric)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_tz constant text := 'Africa/Johannesburg';
+  v_local timestamp := coalesce(p_when, now()) at time zone 'Africa/Johannesburg';
+  v_ds timestamptz := date_trunc('day', v_local) at time zone 'Africa/Johannesburg';
+  v_de timestamptz := (date_trunc('day', v_local) + interval '1 day') at time zone 'Africa/Johannesburg';
+  v_ms timestamptz := date_trunc('month', v_local) at time zone 'Africa/Johannesburg';
+  v_me timestamptz := (date_trunc('month', v_local) + interval '1 month') at time zone 'Africa/Johannesburg';
+  v_today timestamptz := date_trunc('day', now() at time zone 'Africa/Johannesburg') at time zone 'Africa/Johannesburg';
+  s public.messaging_settings%rowtype;
+  v_rate numeric;
+  v_peak numeric; v_avg numeric; v_reminders numeric;
+  v_spent_day numeric; v_spent_month numeric; v_queued_day numeric; v_queued_month numeric;
+begin
+  if auth.uid() is not null
+     and coalesce(public.current_app_role()::text, '') not in ('doctor', 'staff') then
+    raise exception 'restricted to staff and doctor' using errcode = '42501';
+  end if;
+  select * into s from public.messaging_settings where id = 1;
+  v_rate := coalesce((s.credit_rates ->> 'ZA')::numeric, 1);
+
+  select coalesce(sum(coalesce(d.actual_credits, d.estimated_credits)) filter (where d.claimed_at >= v_ds and d.claimed_at < v_de), 0),
+         coalesce(sum(coalesce(d.actual_credits, d.estimated_credits)) filter (where d.claimed_at >= v_ms and d.claimed_at < v_me), 0)
+    into v_spent_day, v_spent_month
+    from public.sms_dispatches d
+   where d.claimed_at >= least(v_ds, v_ms) and d.claimed_at < greatest(v_de, v_me)
+     and d.status in ('claimed', 'submitted', 'sent', 'delivered', 'unknown', 'needs_review');
+
+  -- Queued for the window, or already due and waiting (a backlog is sent
+  -- before anything scheduled later). Rows whose send window closes before
+  -- the window starts will never be sent in it.
+  select coalesce(sum(d.estimated_credits) filter (where d.send_after < v_de
+                    and (d.send_after >= v_ds or d.send_after <= now())
+                    and (d.send_before is null or d.send_before > greatest(v_ds, now()))), 0),
+         coalesce(sum(d.estimated_credits) filter (where d.send_after < v_me
+                    and (d.send_after >= v_ms or d.send_after <= now())
+                    and (d.send_before is null or d.send_before > greatest(v_ms, now()))), 0)
+    into v_queued_day, v_queued_month
+    from public.sms_dispatches d
+   where d.status = 'queued';
+
+  select coalesce(max(x.credits), 0), coalesce(sum(x.credits) / 14, 0) into v_peak, v_avg
+    from (select date_trunc('day', d.claimed_at at time zone v_tz) as day,
+                 sum(coalesce(d.actual_credits, d.estimated_credits)) as credits
+            from public.sms_dispatches d
+           where d.purpose <> 'campaign'
+             and d.claimed_at >= v_today - interval '14 days' and d.claimed_at < v_today
+             and d.status in ('claimed', 'submitted', 'sent', 'delivered', 'unknown', 'needs_review')
+           group by 1) x;
+
+  v_reminders := 0;
+  if s.reminders_enabled then
+    select coalesce(count(*), 0) * v_rate into v_reminders
+      from public.appointments a
+      cross join unnest(s.reminder_offsets_minutes) o(minutes)
+     where a.status = 'booked'
+       and a.starts_at - make_interval(mins => o.minutes) >= greatest(v_ds, now())
+       and a.starts_at - make_interval(mins => o.minutes) < v_de
+       and not exists (select 1 from public.sms_dispatches x
+                        where x.appointment_id = a.id and x.purpose = 'appointment_reminder');
+  end if;
+
+  return query select v_ds, v_de,
+    s.daily_credit_limit, v_spent_day + v_queued_day, greatest(v_peak, v_reminders),
+    s.monthly_credit_limit, v_spent_month + v_queued_month,
+    ceil(v_avg * greatest(0, extract(epoch from (v_me - greatest(now(), v_ms))) / 86400));
+end;
+$$;
+revoke all on function public.sms_campaign_allowance(timestamptz) from public, anon;
+grant execute on function public.sms_campaign_allowance(timestamptz) to service_role, authenticated;
+
 -- ── Claim (service role) ────────────────────────────────────────────────────
 -- Atomically claims due messages for one worker. Serialised by an advisory
 -- lock so concurrent workers can never overspend the daily/monthly budget.
@@ -631,6 +722,8 @@ begin
   perform pg_advisory_xact_lock(hashtext('sms-budget'));
 
   -- Settle messages that must not be sent.
+  update public.sms_dispatches d set status = 'stale', last_error = 'send_window_closed', updated_at = now(), final_at = now()
+   where d.status = 'queued' and d.send_before is not null and d.send_before <= now();
   update public.sms_dispatches d set status = 'cancelled', updated_at = now(), final_at = now()
     from public.sms_campaigns c
    where d.campaign_id = c.id and c.status = 'cancelled' and d.status = 'queued';
@@ -672,6 +765,12 @@ begin
   update public.sms_campaigns c set status = 'sending'
    where c.status = 'scheduled'
      and exists (select 1 from public.sms_dispatches d where d.campaign_id = c.id and d.claim_token = v_token);
+  -- A campaign whose remaining messages were settled above is complete.
+  update public.sms_campaigns c set status = 'completed', completed_at = now()
+   where c.status in ('scheduled', 'sending')
+     and exists (select 1 from public.sms_dispatches d where d.campaign_id = c.id)
+     and not exists (select 1 from public.sms_dispatches d
+                      where d.campaign_id = c.id and d.status in ('queued', 'claimed', 'unknown'));
 
   return query
     select d.id, d.recipient_e164, d.body, d.segments, d.claim_token, v_blocked
@@ -1012,6 +1111,7 @@ declare
   v_settings public.messaging_settings%rowtype;
   v_hash text; v_count int; v_segments int; v_credits numeric;
   v_when timestamptz := greatest(coalesce(p_scheduled_for, now()), now());
+  a record;
 begin
   if v_actor is null or v_role is distinct from 'doctor' then
     raise exception 'campaign approval is restricted to the doctor' using errcode = '42501';
@@ -1021,6 +1121,11 @@ begin
   if c.status <> 'draft' then raise exception 'campaign is already %', c.status using errcode = 'PT409'; end if;
   if v_when > now() + interval '90 days' then
     raise exception 'schedule within 90 days' using errcode = '22023';
+  end if;
+  -- A campaign is sent within one practice day. Starting by 18:00 leaves the
+  -- worker six hours to finish before the day's window closes.
+  if (v_when at time zone 'Africa/Johannesburg')::time > time '18:00' then
+    raise exception 'campaign_starts_too_late' using errcode = '22023';
   end if;
 
   select count(*), coalesce(sum(d.segments), 0), coalesce(sum(d.estimated_credits), 0),
@@ -1045,11 +1150,27 @@ begin
   if v_credits > v_settings.daily_credit_limit then
     raise exception 'campaign_over_daily_limit' using errcode = 'PT422';
   end if;
+  -- It must also fit in what is left of its day and month once spending so
+  -- far, other approved campaigns, queued and claimed messages and the room
+  -- kept for service messages are counted. Serialised with the claim lock so
+  -- two approvals cannot both take the same remaining allowance.
+  perform pg_advisory_xact_lock(hashtext('sms-budget'));
+  select * into a from public.sms_campaign_allowance(v_when);
+  if a.day_committed + a.day_reserve + v_credits > a.daily_limit then
+    raise exception 'campaign_over_daily_allowance' using errcode = 'PT422',
+      detail = json_build_object('limit', a.daily_limit, 'committed', a.day_committed,
+                                 'reserve', a.day_reserve, 'campaign', v_credits)::text;
+  end if;
+  if a.month_committed + a.month_reserve + v_credits > a.monthly_limit then
+    raise exception 'campaign_over_monthly_allowance' using errcode = 'PT422',
+      detail = json_build_object('limit', a.monthly_limit, 'committed', a.month_committed,
+                                 'reserve', a.month_reserve, 'campaign', v_credits)::text;
+  end if;
 
   update public.sms_campaigns set status = 'scheduled', scheduled_for = v_when,
          approved_by = v_actor, approved_at = now(), approved_snapshot_sha256 = v_hash
    where id = c.id;
-  update public.sms_dispatches set status = 'queued', send_after = v_when, updated_at = now()
+  update public.sms_dispatches set status = 'queued', send_after = v_when, send_before = a.day_end, updated_at = now()
    where campaign_id = c.id and status = 'draft';
 
   perform public.enqueue_record_mutation_audit(v_actor, v_role, 'sms_campaign_approved', 'sms_campaign', c.id, null,

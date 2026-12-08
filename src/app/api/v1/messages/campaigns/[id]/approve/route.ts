@@ -45,12 +45,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
     if (error) {
       if (error.code === "PT409") return jsonError(409, "campaign_changed", "The campaign changed or was already handled. Review it again.");
-      if (error.code === "PT422") {
-        return error.message === "campaign_over_daily_limit"
-          ? jsonError(422, "over_daily_limit", "This campaign is larger than the daily SMS limit, so it would take several days to send. Raise the daily limit in Settings first.")
-          : jsonError(422, "over_limit", "This campaign is over the per-campaign spend limit or has no recipients.");
+      if (error.code === "PT422") return allowanceError(error.message, error.details);
+      if (error.code === "22023") {
+        return error.message === "campaign_starts_too_late"
+          ? jsonError(422, "starts_too_late", "Campaigns must start by 18:00 so they finish the same day. Schedule it for another day.")
+          : jsonError(422, "invalid_schedule", "Schedule it within the next 90 days.");
       }
-      if (error.code === "22023") return jsonError(422, "invalid_schedule", "Schedule it within the next 90 days.");
       if (error.code === "PT404") return jsonError(404, "not_found");
       if (error.code === "42501") return jsonError(403, "forbidden");
       console.error("[messages] approve failed", error.code);
@@ -60,5 +60,29 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return jsonOk({ ok: true, balance });
   } catch (err) {
     return handleRouteError(err);
+  }
+}
+
+// The database refuses a campaign that would not finish on its scheduled day
+// (or within the month). Say how much room is left so the doctor can pick
+// another day, shrink the list or raise the limit.
+function allowanceError(message: string, details: string | null | undefined) {
+  let n: { limit?: number; committed?: number; reserve?: number; campaign?: number } = {};
+  try {
+    n = details ? JSON.parse(details) : {};
+  } catch {
+    n = {};
+  }
+  const left = Math.max(0, Number(n.limit ?? 0) - Number(n.committed ?? 0) - Number(n.reserve ?? 0));
+  const room = n.limit === undefined ? "" : ` About ${left} credits are left after messages already sent or queued and room kept for reminders and confirmations; this campaign needs about ${n.campaign}.`;
+  switch (message) {
+    case "campaign_over_daily_limit":
+      return jsonError(422, "over_daily_limit", "This campaign is larger than the daily SMS limit, so it would take several days to send. Raise the daily limit in Settings first.");
+    case "campaign_over_daily_allowance":
+      return jsonError(422, "over_daily_allowance", `This campaign would not finish on the chosen day.${room} Pick another day or raise the daily limit.`);
+    case "campaign_over_monthly_allowance":
+      return jsonError(422, "over_monthly_allowance", `This campaign does not fit in this month's SMS limit.${room} Raise the monthly limit or wait for next month.`);
+    default:
+      return jsonError(422, "over_limit", "This campaign is over the per-campaign spend limit or has no recipients.");
   }
 }

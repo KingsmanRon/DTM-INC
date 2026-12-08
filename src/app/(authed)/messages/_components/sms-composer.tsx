@@ -231,7 +231,7 @@ export function SmsComposer({
           ) : null}
           {preview.overRecipientLimit ? <p className="text-state-danger">Too many recipients for one campaign. Narrow the list.</p> : null}
           {preview.overCreditLimit ? (
-            <p className="text-state-warning">This is over the per-campaign or daily credit limit: the doctor cannot approve it without raising the limit in Settings.</p>
+            <p className="text-state-warning">This is over the per-campaign or daily credit limit: the doctor cannot approve it without raising the limit in Settings. Approval also checks what is left of the chosen day and month.</p>
           ) : null}
           {!preview.smsEnabled ? <p className="text-state-warning">SMS sending is switched off in settings.</p> : null}
           <p className="text-text-secondary">First message{preview.sampleTo ? ` (to ${preview.sampleTo})` : ""}:</p>

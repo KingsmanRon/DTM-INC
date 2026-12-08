@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(73);
+select plan(81);
 
 -- ── Fixtures (as superuser) ─────────────────────────────────────────────────
 insert into auth.users (instance_id, id, aud, role, email) values
@@ -45,7 +45,13 @@ begin
   perform set_config('role', 'service_role', true);
 end;
 $$;
-grant execute on function pg_temp.impersonate(uuid), pg_temp.as_service() to authenticated, service_role;
+-- A practice-local time some days ahead, so approvals never depend on the
+-- hour the suite runs at (campaigns must start by 18:00).
+create or replace function pg_temp.local_at(p_days int, p_hour int) returns timestamptz language sql stable as $$
+  select (date_trunc('day', now() at time zone 'Africa/Johannesburg') + make_interval(days => p_days, hours => p_hour))
+         at time zone 'Africa/Johannesburg';
+$$;
+grant execute on function pg_temp.impersonate(uuid), pg_temp.as_service(), pg_temp.local_at(int, int) to authenticated, service_role;
 
 -- ── 1-10: nobody writes directly; workers are service-role only ─────────────
 select ok(not has_table_privilege('anon', 'public.sms_dispatches', 'SELECT'), 'anon cannot read dispatches');
@@ -193,32 +199,78 @@ select is((select recipient_count from camp), 2, 'staff create a campaign for pa
 select is((select status from public.sms_campaigns where id = (select id from camp)), 'draft', 'campaigns start as drafts');
 
 select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
-select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, null) $$,
+select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, pg_temp.local_at(1, 9)) $$,
   '42501', null, 'staff cannot approve');
 select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
 select throws_ok($$ select public.approve_sms_campaign((select id from camp), repeat('0', 64), 2, 2, 2, null) $$,
   'PT409', null, 'a different snapshot is refused');
-select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 1, null) $$,
+select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 1, pg_temp.local_at(1, 9)) $$,
   'PT409', null, 'a different estimate is refused');
 reset role;
 update public.messaging_settings set daily_credit_limit = 1 where id = 1;
 select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
-select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, null) $$,
+select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, pg_temp.local_at(1, 9)) $$,
   'PT422', 'campaign_over_daily_limit', 'a campaign larger than one day''s allowance is refused, not spread over days');
 reset role;
 update public.messaging_settings set daily_credit_limit = 300 where id = 1;
 select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
-select is(public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, null),
+select is(public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, pg_temp.local_at(1, 9)),
   'scheduled', 'the doctor approves exactly what was previewed');
 select is((select count(*)::int from public.sms_dispatches where campaign_id = (select id from camp) and status = 'queued'), 2,
   'approval queues the snapshot');
-select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, null) $$,
+select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, pg_temp.local_at(1, 9)) $$,
   'PT409', null, 'a campaign is approved once');
+select ok((select bool_and(send_before = pg_temp.local_at(2, 0)) from public.sms_dispatches where campaign_id = (select id from camp)),
+  'approved messages may only be sent on their scheduled day');
+select is((select day_committed from public.sms_campaign_allowance(pg_temp.local_at(1, 10)))
+          - (select day_committed from public.sms_campaign_allowance(pg_temp.local_at(2, 10))), 2::numeric,
+  'an approved campaign is counted against its own day only');
+
+-- A second campaign competes with the first for the same day and month.
+reset role;
+create temp table camp2 as
+  select * from public.create_sms_campaign('22222222-2222-2222-2222-222222222222', 'broadcast', 'active_patients', '{}', null,
+    'More news', '[{"e164":"+27821120003","country":"ZA","body":"More news","segments":1},
+                   {"e164":"+27821120004","country":"ZA","body":"More news","segments":1}]', '{}');
+grant select on camp2 to authenticated;
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
+select throws_ok($$ select public.approve_sms_campaign((select id from camp2), (select snapshot_sha256 from camp2), 2, 2, 2, pg_temp.local_at(1, 19)) $$,
+  '22023', 'campaign_starts_too_late', 'a campaign must start by 18:00 so it finishes the same day');
+reset role;
+update public.messaging_settings
+   set daily_credit_limit = (select day_committed + day_reserve + 1 from public.sms_campaign_allowance(pg_temp.local_at(1, 10)))
+ where id = 1;
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
+select throws_ok($$ select public.approve_sms_campaign((select id from camp2), (select snapshot_sha256 from camp2), 2, 2, 2, pg_temp.local_at(1, 10)) $$,
+  'PT422', 'campaign_over_daily_allowance', 'a campaign that does not fit in what is left of its day is refused');
+reset role;
+update public.messaging_settings set daily_credit_limit = 300,
+       monthly_credit_limit = (select month_committed + month_reserve + 1 from public.sms_campaign_allowance(pg_temp.local_at(2, 10)))
+ where id = 1;
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
+select throws_ok($$ select public.approve_sms_campaign((select id from camp2), (select snapshot_sha256 from camp2), 2, 2, 2, pg_temp.local_at(2, 10)) $$,
+  'PT422', 'campaign_over_monthly_allowance', 'a campaign that does not fit in what is left of its month is refused');
+reset role;
+update public.messaging_settings set monthly_credit_limit = 3000 where id = 1;
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
+select is(public.approve_sms_campaign((select id from camp2), (select snapshot_sha256 from camp2), 2, 2, 2, pg_temp.local_at(2, 10)),
+  'scheduled', 'a campaign that fits on another day is approved');
 
 select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
 select is(public.cancel_sms_campaign((select id from camp)), 2, 'staff can cancel before sending');
 select is((select count(*)::int from public.sms_dispatches where campaign_id = (select id from camp) and status = 'cancelled'), 2,
   'cancelled messages never go out');
+
+-- Messages still queued when their day ends are settled, not carried over.
+reset role;
+update public.sms_dispatches set send_after = now() - interval '2 hours', send_before = now() - interval '1 second'
+ where campaign_id = (select id from camp2);
+select pg_temp.as_service();
+select count(*) from public.claim_sms_dispatches(1, 60);
+reset role;
+select is((select string_agg(distinct status || ':' || last_error, ',') from public.sms_dispatches where campaign_id = (select id from camp2)),
+  'stale:send_window_closed', 'a campaign never spills into the next day');
+select is((select status from public.sms_campaigns where id = (select id from camp2)), 'completed', 'and the campaign is closed');
 
 -- ── 57-59: settings are doctor-only and allowlisted ────────────────────────
 select throws_ok($$ select public.update_messaging_settings('{"sms_enabled": false}') $$, '42501', null, 'staff cannot change messaging settings');

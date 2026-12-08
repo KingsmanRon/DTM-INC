@@ -25,6 +25,8 @@ begin
   perform pg_advisory_xact_lock(hashtext('sms-budget'));
 
   -- Settle messages that must not be sent.
+  update public.sms_dispatches d set status = 'stale', last_error = 'send_window_closed', updated_at = now(), final_at = now()
+   where d.status = 'queued' and d.send_before is not null and d.send_before <= now();
   update public.sms_dispatches d set status = 'cancelled', updated_at = now(), final_at = now()
     from public.sms_campaigns c
    where d.campaign_id = c.id and c.status = 'cancelled' and d.status = 'queued';
@@ -66,6 +68,12 @@ begin
   update public.sms_campaigns c set status = 'sending'
    where c.status = 'scheduled'
      and exists (select 1 from public.sms_dispatches d where d.campaign_id = c.id and d.claim_token = v_token);
+  -- A campaign whose remaining messages were settled above is complete.
+  update public.sms_campaigns c set status = 'completed', completed_at = now()
+   where c.status in ('scheduled', 'sending')
+     and exists (select 1 from public.sms_dispatches d where d.campaign_id = c.id)
+     and not exists (select 1 from public.sms_dispatches d
+                      where d.campaign_id = c.id and d.status in ('queued', 'claimed', 'unknown'));
 
   return query
     select d.id, d.recipient_e164, d.body, d.segments, d.claim_token, v_blocked
