@@ -35,6 +35,14 @@ const TRACKED_FUNCTIONS = [
   "read_access_referral",
   "accept_access_referral",
   "decline_access_referral",
+  "claim_sms_dispatches",
+  "approve_sms_campaign",
+  "enqueue_sms_dispatch",
+  "apply_sms_status",
+  "transition_referral",
+  "submit_referral_via_invitation",
+  "finalize_referral_document",
+  "documents_pending_backup",
 ];
 
 const MIGRATIONS_DIR = resolve(process.cwd(), "supabase/migrations");
