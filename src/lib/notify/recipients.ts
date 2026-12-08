@@ -13,8 +13,10 @@
 //   preference_off       the patient turned this kind of SMS off
 //   too_long             the personalised text exceeds 6 SMS parts
 //
-// Minors: a minor's file carries the guardian's number, so a message to a
-// minor reaches the guardian; announcements are deduplicated per number.
+// Minors: announcements are service messages about the practice and go to
+// the number on the file (deduplicated per number). That number is not
+// assumed to be a guardian's: relationship messages (birthdays) go to a
+// minor only through a verified guardian contact (due_birthday_patients).
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseMobile } from "@/lib/notify/phone";

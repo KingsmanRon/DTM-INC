@@ -34,6 +34,7 @@ export type AuditAction =
   | "sms_broadcast_sent"
   | "sms_campaign_created" | "sms_campaign_approved" | "sms_campaign_cancelled" | "sms_dispatch_resolved"
   | "messaging_settings_update" | "communication_preferences_update" | "patient_date_of_birth_set"
+  | "patient_sms_guardian_set" | "patient_sms_guardian_revoked"
   | "appointment_rescheduled"
   | "referral_created" | "referral_view" | "referral_status_change" | "referral_patient_linked"
   | "referral_document_upload" | "referral_document_view" | "referral_document_release"

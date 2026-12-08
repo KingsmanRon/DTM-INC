@@ -75,6 +75,26 @@ create table if not exists public.patient_communication_preferences (
   updated_by        uuid references public.app_users(id)
 );
 
+-- The parent or legal guardian who may receive a minor's relationship
+-- messages (birthdays). The number on a minor's file may be the child's own,
+-- a relative's or out of date, so it is never assumed to be the guardian's:
+-- staff record a guardian only after checking who they are and that they are
+-- the parent or legal guardian. No row (or a revoked one) means a minor gets
+-- no birthday SMS.
+create table if not exists public.patient_sms_guardians (
+  patient_id          uuid primary key references public.patients(id) on delete restrict,
+  full_name           text not null check (char_length(btrim(full_name)) between 2 and 120),
+  phone_e164          text not null check (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
+  relationship        text not null check (relationship in ('parent', 'legal_guardian')),
+  verification_method text not null check (verification_method in
+                        ('identity_document_and_birth_certificate', 'identity_document_and_court_order')),
+  verified_by         uuid not null references public.app_users(id),
+  verified_at         timestamptz not null default now(),
+  revoked_at          timestamptz,
+  revoked_by          uuid references public.app_users(id),
+  constraint patient_sms_guardians_revoked check ((revoked_at is null) = (revoked_by is null))
+);
+
 -- Numbers that asked to stop (provider FAILED_OPTOUT, a STOP reply, or
 -- reception). Applies to every non-appointment message.
 create table if not exists public.sms_opt_outs (
@@ -285,6 +305,81 @@ revoke all on function public.set_patient_communication_preferences(uuid, boolea
 grant execute on function public.set_patient_communication_preferences(uuid, boolean, boolean, boolean, boolean)
   to authenticated;
 
+-- A minor is a patient flagged as one or, when the date of birth is known,
+-- anyone under 18 on p_on: a stale flag does not make a child an adult.
+create or replace function public.patient_is_minor(p_is_minor boolean, p_date_of_birth date, p_on date)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(p_is_minor, false)
+      or (p_date_of_birth is not null and p_date_of_birth > (p_on - interval '18 years')::date);
+$$;
+revoke all on function public.patient_is_minor(boolean, date, date) from public, anon, authenticated;
+grant execute on function public.patient_is_minor(boolean, date, date) to service_role;
+
+-- Record the verified parent or legal guardian of a minor. Staff confirm the
+-- person's identity document and the birth certificate or court order before
+-- calling this; the method is kept, the documents are not.
+create or replace function public.set_patient_sms_guardian(
+  p_patient_id uuid, p_full_name text, p_phone_e164 text, p_relationship text, p_verification_method text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := auth.uid();
+  v_role public.role_name := public.current_app_role();
+  p public.patients%rowtype;
+begin
+  if v_actor is null or v_role is null or v_role not in ('doctor', 'staff') then
+    raise exception 'restricted to staff and doctor' using errcode = '42501';
+  end if;
+  select * into p from public.patients where id = p_patient_id and status = 'active';
+  if not found then raise exception 'patient not found' using errcode = 'PT404'; end if;
+  if not public.patient_is_minor(p.is_minor, p.date_of_birth, (now() at time zone 'Africa/Johannesburg')::date) then
+    raise exception 'guardian contacts are for minors only' using errcode = '22023';
+  end if;
+  insert into public.patient_sms_guardians
+    (patient_id, full_name, phone_e164, relationship, verification_method, verified_by, verified_at, revoked_at, revoked_by)
+  values (p_patient_id, btrim(p_full_name), p_phone_e164, p_relationship, p_verification_method, v_actor, now(), null, null)
+  on conflict (patient_id) do update
+     set full_name = excluded.full_name, phone_e164 = excluded.phone_e164, relationship = excluded.relationship,
+         verification_method = excluded.verification_method, verified_by = v_actor, verified_at = now(),
+         revoked_at = null, revoked_by = null;
+  perform public.enqueue_record_mutation_audit(v_actor, v_role, 'patient_sms_guardian_set', 'patient', p_patient_id,
+    p_patient_id, jsonb_build_object('relationship', p_relationship, 'verification_method', p_verification_method));
+end;
+$$;
+revoke all on function public.set_patient_sms_guardian(uuid, text, text, text, text) from public, anon, service_role;
+grant execute on function public.set_patient_sms_guardian(uuid, text, text, text, text) to authenticated;
+
+create or replace function public.revoke_patient_sms_guardian(p_patient_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := auth.uid();
+  v_role public.role_name := public.current_app_role();
+begin
+  if v_actor is null or v_role is null or v_role not in ('doctor', 'staff') then
+    raise exception 'restricted to staff and doctor' using errcode = '42501';
+  end if;
+  update public.patient_sms_guardians set revoked_at = now(), revoked_by = v_actor
+   where patient_id = p_patient_id and revoked_at is null;
+  if not found then raise exception 'no active guardian contact' using errcode = 'PT404'; end if;
+  perform public.enqueue_record_mutation_audit(v_actor, v_role, 'patient_sms_guardian_revoked', 'patient', p_patient_id,
+    p_patient_id, '{}'::jsonb);
+end;
+$$;
+revoke all on function public.revoke_patient_sms_guardian(uuid) from public, anon, service_role;
+grant execute on function public.revoke_patient_sms_guardian(uuid) to authenticated;
+
 -- ── Campaigns and dispatches ────────────────────────────────────────────────
 create sequence if not exists public.sms_campaign_reference_seq;
 
@@ -421,22 +516,23 @@ grant execute on function public.consume_rate_limit(text, int, int) to service_r
 -- ── RLS and grants ──────────────────────────────────────────────────────────
 alter table public.messaging_settings               enable row level security;
 alter table public.patient_communication_preferences enable row level security;
+alter table public.patient_sms_guardians            enable row level security;
 alter table public.sms_opt_outs                     enable row level security;
 alter table public.sms_campaigns                    enable row level security;
 alter table public.sms_dispatches                   enable row level security;
 alter table public.sms_delivery_events              enable row level security;
 alter table public.api_rate_limits                  enable row level security;
 
-revoke all on public.messaging_settings, public.patient_communication_preferences, public.sms_opt_outs,
-  public.sms_campaigns, public.sms_dispatches, public.sms_delivery_events, public.api_rate_limits
+revoke all on public.messaging_settings, public.patient_communication_preferences, public.patient_sms_guardians,
+  public.sms_opt_outs, public.sms_campaigns, public.sms_dispatches, public.sms_delivery_events, public.api_rate_limits
   from public, anon, authenticated, service_role;
 revoke all on sequence public.sms_campaign_reference_seq from public, anon, authenticated, service_role;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['messaging_settings', 'patient_communication_preferences', 'sms_opt_outs',
-                           'sms_campaigns', 'sms_dispatches'] loop
+  foreach t in array array['messaging_settings', 'patient_communication_preferences', 'patient_sms_guardians',
+                           'sms_opt_outs', 'sms_campaigns', 'sms_dispatches'] loop
     execute format('drop policy if exists %I on public.%I', t || '_clinical_read', t);
     execute format(
       'create policy %I on public.%I for select to authenticated using ((select public.current_app_role()) in (''doctor''::public.role_name, ''staff''::public.role_name))',
@@ -1256,8 +1352,11 @@ grant execute on function public.resolve_sms_dispatch(uuid, text) to authenticat
 -- ── Automation inputs ───────────────────────────────────────────────────────
 -- Patients whose birthday is p_date (practice time), opted in, active, with a
 -- verified DOB. 29 February birthdays follow the configured policy in other
--- years. Minors follow the guardian policy (their file's number is the
--- guardian's). Dependants are not patient files and are not included.
+-- years. A minor (flagged, or under 18 by date of birth) is wished only
+-- through a verified, unrevoked parent or legal guardian contact
+-- (patient_sms_guardians) and only under the 'guardian' policy; the number on
+-- the minor's own file is never used. Dependants are not patient files and
+-- are not included.
 create or replace function public.due_birthday_patients(p_date date)
 returns table (patient_id uuid, first_names text, phone text, is_minor boolean)
 language sql
@@ -1275,12 +1374,16 @@ as $$
            as celebrate_feb29
       from s
   )
-  select p.id, p.first_names, p.phone, p.is_minor
+  select p.id, p.first_names,
+         case when public.patient_is_minor(p.is_minor, p.date_of_birth, p_date) then g.phone_e164 else p.phone end,
+         public.patient_is_minor(p.is_minor, p.date_of_birth, p_date)
     from public.patients p
     join public.patient_communication_preferences c on c.patient_id = p.id and c.sms_birthday
+    left join public.patient_sms_guardians g on g.patient_id = p.id and g.revoked_at is null
    cross join s cross join leap
    where p.status = 'active' and p.archived_at is null and p.date_of_birth is not null
-     and (not p.is_minor or s.birthday_minor_policy = 'guardian')
+     and (not public.patient_is_minor(p.is_minor, p.date_of_birth, p_date)
+          or (s.birthday_minor_policy = 'guardian' and g.patient_id is not null))
      and (
        (extract(month from p.date_of_birth) = extract(month from p_date)
         and extract(day from p.date_of_birth) = extract(day from p_date))

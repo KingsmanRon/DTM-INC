@@ -13,6 +13,8 @@ alter type audit_action add value if not exists 'sms_dispatch_resolved';
 alter type audit_action add value if not exists 'messaging_settings_update';
 alter type audit_action add value if not exists 'communication_preferences_update';
 alter type audit_action add value if not exists 'patient_date_of_birth_set';
+alter type audit_action add value if not exists 'patient_sms_guardian_set';
+alter type audit_action add value if not exists 'patient_sms_guardian_revoked';
 
 -- Booking
 alter type audit_action add value if not exists 'appointment_rescheduled';

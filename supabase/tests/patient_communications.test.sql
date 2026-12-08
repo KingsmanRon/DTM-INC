@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(81);
+select plan(90);
 
 -- ── Fixtures (as superuser) ─────────────────────────────────────────────────
 insert into auth.users (instance_id, id, aud, role, email) values
@@ -289,6 +289,49 @@ select ok((select patients from public.backfill_patient_dates_of_birth(false) wh
 select pg_temp.impersonate('44444444-4444-4444-4444-444444444444');
 select throws_ok($$ select public.set_patient_date_of_birth('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '1980-01-01') $$,
   '42501', null, 'a disabled user cannot set a date of birth');
+
+-- ── Birthdays for minors: only through a verified guardian ────────────────
+reset role;
+insert into public.patients (id, file_number, hospital, title, first_names, surname, id_number, id_type, phone, address, is_minor, id_country) values
+  ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', 'NKA-2026-920004', 'Nkanyezi Private Hospital', 'Miss', 'Young', 'Child', 'P1000004', 'passport', '+27820000005', '5 Test Street', true, 'ZW'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'NKA-2026-920005', 'Nkanyezi Private Hospital', 'Mr', 'Stale', 'Flag', 'P1000005', 'passport', '+27820000006', '6 Test Street', false, 'ZW');
+update public.patients set date_of_birth = date_trunc('year', now())::date - interval '11 years' + interval '5 months 14 days',
+       date_of_birth_source = 'verified'
+ where id in ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', 'ffffffff-ffff-ffff-ffff-ffffffffffff');
+insert into public.patient_communication_preferences (patient_id, sms_birthday) values
+  ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', true), ('ffffffff-ffff-ffff-ffff-ffffffffffff', true);
+create temp table bday as
+  select (date_trunc('year', now())::date + interval '5 months 14 days')::date as d;
+grant select on bday to authenticated, service_role;
+select ok(not has_table_privilege('authenticated', 'public.patient_sms_guardians', 'INSERT'), 'guardian contacts change only through the audited RPC');
+select pg_temp.as_service();
+select ok(not exists (select 1 from public.due_birthday_patients((select d from bday)) where patient_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'),
+  'a minor with no verified guardian gets no birthday SMS, even with a number on file');
+select ok(not exists (select 1 from public.due_birthday_patients((select d from bday)) where patient_id = 'ffffffff-ffff-ffff-ffff-ffffffffffff'),
+  'a child under 18 by date of birth is treated as a minor despite a stale flag');
+select pg_temp.impersonate('44444444-4444-4444-4444-444444444444');
+select throws_ok($$ select public.set_patient_sms_guardian('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', 'Parent One', '+27830000099', 'parent', 'identity_document_and_birth_certificate') $$,
+  '42501', null, 'a disabled user cannot record a guardian');
+select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
+select throws_ok($$ select public.set_patient_sms_guardian('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Someone', '+27830000098', 'parent', 'identity_document_and_birth_certificate') $$,
+  '22023', null, 'guardian contacts are for minors only');
+select lives_ok($$ select public.set_patient_sms_guardian('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', 'Parent One', '+27830000099', 'parent', 'identity_document_and_birth_certificate') $$,
+  'staff record a verified parent');
+select pg_temp.as_service();
+select is((select phone from public.due_birthday_patients((select d from bday)) where patient_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'),
+  '+27830000099', 'the birthday SMS goes to the verified guardian, not the number on the child''s file');
+reset role;
+update public.messaging_settings set birthday_minor_policy = 'skip' where id = 1;
+select pg_temp.as_service();
+select ok(not exists (select 1 from public.due_birthday_patients((select d from bday)) where patient_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'),
+  'the skip policy sends nothing to minors');
+reset role;
+update public.messaging_settings set birthday_minor_policy = 'guardian' where id = 1;
+select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
+select public.revoke_patient_sms_guardian('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee');
+select pg_temp.as_service();
+select ok(not exists (select 1 from public.due_birthday_patients((select d from bday)) where patient_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'),
+  'a revoked guardian receives nothing');
 
 -- ── 64-66: birthdays respect opt-in and the leap-day policy ────────────────
 reset role;
