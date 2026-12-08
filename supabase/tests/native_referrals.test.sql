@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(52);
+select plan(53);
 
 insert into auth.users (instance_id, id, aud, role, email) values
   ('00000000-0000-0000-0000-000000000000', '11111111-1111-1111-1111-111111111111', 'authenticated', 'authenticated', 'doctor@test.local'),
@@ -51,7 +51,7 @@ select ok(not has_table_privilege('authenticated', 'public.referrals', 'UPDATE')
 select ok(not has_table_privilege('authenticated', 'public.referral_events', 'INSERT'), 'history is written only by the functions');
 select ok(not has_column_privilege('authenticated', 'public.referrer_invitations', 'token_sha256', 'SELECT'), 'invitation token hashes are not readable');
 select ok(not has_function_privilege('anon', 'public.submit_referral_via_invitation(text,jsonb)', 'EXECUTE'), 'anon cannot submit directly');
-select ok(not has_function_privilege('authenticated', 'public.finalize_referral_document(uuid,uuid,text,bigint,text,text)', 'EXECUTE'), 'documents are registered by the server only');
+select ok(not has_function_privilege('authenticated', 'public.finalize_referral_document(uuid,uuid,text,text,bigint,text,text)', 'EXECUTE'), 'documents are registered by the server only');
 select ok(not has_function_privilege('authenticated', 'public.open_referral_document(uuid,uuid)', 'EXECUTE'), 'document URLs are signed by the server only');
 select ok(not has_function_privilege('anon', 'public.create_referral(public.referral_source,jsonb)', 'EXECUTE'), 'anon cannot capture referrals');
 
@@ -149,11 +149,14 @@ create temp table up1 as select * from public.create_referral_upload_intent((sel
 grant select on up1 to postgres;
 select matches((select storage_key from up1), '^referrals/' || (select id::text from r2) || '/', 'objects live under the referral prefix');
 select throws_ok($$ select * from public.finalize_referral_document((select intent_id from up1), null, repeat('1', 64),
-    999, repeat('c', 64), 'application/pdf') $$, '22023', null, 'a measured size that differs is refused');
+    'referrals/' || (select id::text from r2) || '/other', 1000, repeat('c', 64), 'application/pdf') $$, 'PT404', null,
+  'the server can only attest to the object the intent named');
+select throws_ok($$ select * from public.finalize_referral_document((select intent_id from up1), null, repeat('1', 64),
+    (select storage_key from up1), 999, repeat('c', 64), 'application/pdf') $$, '22023', null, 'a measured size that differs is refused');
 select is((select status from public.finalize_referral_document((select intent_id from up1), null, repeat('1', 64),
-  1000, repeat('c', 64), 'application/pdf')), 'quarantined', 'referrer uploads start quarantined');
+  (select storage_key from up1), 1000, repeat('c', 64), 'application/pdf')), 'quarantined', 'referrer uploads start quarantined');
 select is((select status from public.finalize_referral_document((select intent_id from up1), null, repeat('1', 64),
-  1000, repeat('c', 64), 'application/pdf')), 'quarantined', 'finalising twice is idempotent');
+  (select storage_key from up1), 1000, repeat('c', 64), 'application/pdf')), 'quarantined', 'finalising twice is idempotent');
 select ok(exists (select 1 from public.documents_pending_backup(1000) where object_kind = 'referral'),
   'referral documents are in the off-site backup queue before any patient file exists');
 

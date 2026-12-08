@@ -72,7 +72,7 @@ export default async function AuthedLayout({ children }: { children: React.React
               <>
                 <Link href="/patients/new" prefetch={false} className="hover:text-accent-teal">New patient</Link>
                 <Link href="/billing" prefetch={false} className="hover:text-accent-teal">Billing</Link>
-                <Link href="/referrals" prefetch={false} className="hover:text-accent-teal">Referral inbox</Link>
+                <Link href="/referrals" prefetch={false} className="hover:text-accent-teal">Referrals</Link>
                 <Link href="/appointments" prefetch={false} className="hover:text-accent-teal">Appointments</Link>
                 <Link href="/messages" prefetch={false} className="hover:text-accent-teal">Messages</Link>
               </>

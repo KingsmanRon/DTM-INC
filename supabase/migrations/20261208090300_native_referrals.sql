@@ -876,6 +876,7 @@ create or replace function public.finalize_referral_document(
   p_intent_id               uuid,
   p_actor_user_id           uuid,
   p_invitation_token_sha256 text,
+  p_storage_key             text,
   p_file_size               bigint,
   p_sha256                  text,
   p_mime                    text
@@ -908,6 +909,10 @@ begin
       raise exception 'upload intent not found' using errcode = 'PT404';
     end if;
   end if;
+  -- The server attests to the bytes of one object: the one this intent named.
+  if p_storage_key is distinct from v_intent.storage_key then
+    raise exception 'upload intent not found' using errcode = 'PT404';
+  end if;
   if v_intent.document_id is not null then
     return query select d.id, d.status from public.referral_documents d where d.id = v_intent.document_id;
     return;
@@ -939,9 +944,9 @@ begin
   return query select v_doc.id, v_doc.status;
 end;
 $$;
-revoke all on function public.finalize_referral_document(uuid, uuid, text, bigint, text, text)
+revoke all on function public.finalize_referral_document(uuid, uuid, text, text, bigint, text, text)
   from public, anon, authenticated;
-grant execute on function public.finalize_referral_document(uuid, uuid, text, bigint, text, text)
+grant execute on function public.finalize_referral_document(uuid, uuid, text, text, bigint, text, text)
   to service_role;
 
 -- Reception looked at a quarantined file: release it or reject it.
