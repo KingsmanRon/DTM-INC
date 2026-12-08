@@ -2,6 +2,8 @@ import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // tsconfig keeps jsx "preserve" for Next.js; Vite 8 (oxc) must compile JSX itself.
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     // tools/ holds local, git-ignored checkouts (e.g. the REA reverse-engineering
     // tool in tools/rea) with their own test suites: never run them here.

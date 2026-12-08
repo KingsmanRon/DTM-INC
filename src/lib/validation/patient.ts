@@ -3,24 +3,12 @@
 import { z } from "zod";
 import { isValidSaId } from "./sa-id";
 
-export const TitleEnum = z.enum(["Mr", "Mrs", "Miss", "Dr", "Prof", "Other"], {
-  errorMap: () => ({ message: "Please select a valid title." }),
-});
-export const MaritalStatus = z.enum(["single", "married", "divorced", "widowed", "partnered"], {
-  errorMap: () => ({ message: "Please select a valid marital status." }),
-});
-export const PayerType = z.enum(["medical_aid", "private"], {
-  errorMap: () => ({ message: "Please select a valid payer type." }),
-});
-export const IdType = z.enum(["sa_id", "passport", "none_minor"], {
-  errorMap: () => ({ message: "Please select a valid ID type." }),
-});
-export const Sex = z.enum(["m", "f", "other"], {
-  errorMap: () => ({ message: "Please select a valid sex value." }),
-});
-export const ReferrerType = z.enum(["gp", "specialist", "hospital", "self", "other"], {
-  errorMap: () => ({ message: "Please select a valid referrer type." }),
-});
+export const TitleEnum = z.enum(["Mr", "Mrs", "Miss", "Dr", "Prof", "Other"], { error: "Please select a valid title." });
+export const MaritalStatus = z.enum(["single", "married", "divorced", "widowed", "partnered"], { error: "Please select a valid marital status." });
+export const PayerType = z.enum(["medical_aid", "private"], { error: "Please select a valid payer type." });
+export const IdType = z.enum(["sa_id", "passport", "none_minor"], { error: "Please select a valid ID type." });
+export const Sex = z.enum(["m", "f", "other"], { error: "Please select a valid sex value." });
+export const ReferrerType = z.enum(["gp", "specialist", "hospital", "self", "other"], { error: "Please select a valid referrer type." });
 
 const e164 = z
   .string()
@@ -191,13 +179,9 @@ export const ConsentCapture = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/, "Consent hash must be a valid SHA-256 hex value."),
   consent_summary_version: z.string().min(1, "Consent summary version is required."),
-  signature_type: z.enum(["typed_name", "drawn_signature"], {
-    errorMap: () => ({ message: "Please select a valid signature type." }),
-  }),
+  signature_type: z.enum(["typed_name", "drawn_signature"], { error: "Please select a valid signature type." }),
   signature_value: z.string().min(1, "A signature is required before submitting."),
-  patient_present_attestation: z.literal(true, {
-    errorMap: () => ({ message: "Staff must attest patient was present" }),
-  }),
+  patient_present_attestation: z.literal(true, { error: "Staff must attest patient was present" }),
 });
 
 // Full onboarding payload

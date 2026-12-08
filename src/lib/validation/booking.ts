@@ -45,7 +45,7 @@ export const BookAppointmentPayload = z.object({
     .optional()
     .or(z.literal("").transform(() => undefined)),
   existingPatient: z.boolean(),
-  consent: z.literal(true, { errorMap: () => ({ message: "Please agree so we can confirm by SMS." }) }),
+  consent: z.literal(true, { error: "Please agree so we can confirm by SMS." }),
   // Honeypot: real people never see or fill this field.
   website: z.string().max(0).optional(),
 });
