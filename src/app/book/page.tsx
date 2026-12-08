@@ -25,7 +25,7 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
     <div className="space-y-6">
       <section>
         <p className="text-text-secondary text-sm">{practiceName}</p>
-        <h1 className="text-2xl font-semibold">Book an appointment</h1>
+        <h1 className="text-3xl font-semibold heading-tight mt-1">Book an appointment</h1>
         <p className="text-text-secondary text-sm mt-1 max-w-2xl">
           Choose what you need, then pick a free time. All appointments are in person at the doctor&rsquo;s rooms.
           You&rsquo;ll get an SMS to confirm.
@@ -40,7 +40,7 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
               <Link
                 key={l.id}
                 href={`/book?location=${l.slug}`}
-                className={`card !p-4 block hover:border-accent-teal ${location?.id === l.id ? "border-accent-teal" : ""}`}
+                className={`card press !p-4 block hover:border-accent-teal ${location?.id === l.id ? "border-accent-teal" : ""}`}
               >
                 <div className="font-medium">{l.name}</div>
                 <div className="text-sm text-text-secondary">{l.address}</div>
@@ -58,16 +58,17 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
               <li key={t.id}>
                 <Link
                   href={`/book/${location.slug}/${t.slug}`}
-                  className="flex flex-col gap-1 px-4 py-4 hover:bg-bg-primary transition-colors sm:flex-row sm:items-center sm:justify-between"
+                  className="group flex items-center gap-4 px-5 py-4 hover:bg-bg-primary active:bg-bg-primary transition-colors"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="font-medium">{t.name}</div>
-                    {t.description ? <div className="text-sm text-text-secondary">{t.description}</div> : null}
+                    {t.description ? <div className="text-sm text-text-secondary mt-0.5">{t.description}</div> : null}
+                    <div className="flex gap-2 text-xs text-text-secondary mt-2">
+                      <span className="px-2 py-0.5 rounded-full bg-bg-primary border border-border-subtle">{t.duration_minutes} min</span>
+                      <span className="px-2 py-0.5 rounded-full bg-bg-primary border border-border-subtle">In person</span>
+                    </div>
                   </div>
-                  <div className="flex gap-2 text-xs text-text-secondary sm:shrink-0">
-                    <span className="px-2 py-0.5 rounded border border-border-subtle">{t.duration_minutes} min</span>
-                    <span className="px-2 py-0.5 rounded border border-border-subtle">In person</span>
-                  </div>
+                  <svg aria-hidden="true" viewBox="0 0 20 20" className="h-5 w-5 shrink-0 text-text-secondary transition-transform group-hover:translate-x-0.5 group-hover:text-accent-teal motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M8 5l5 5-5 5" /></svg>
                 </Link>
               </li>
             ))}

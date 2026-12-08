@@ -35,11 +35,11 @@ export function AppointmentRowActions({ id, reference, smsReady }: { id: string;
       <input className="input text-sm" placeholder="Reason (optional), e.g. Doctor in theatre" maxLength={300}
         value={reason} onChange={(e) => setReason(e.target.value)} />
       <label className="flex items-center gap-2 text-xs text-text-secondary">
-        <input type="checkbox" checked={notify} disabled={!smsReady} onChange={(e) => setNotify(e.target.checked)} />
+        <input type="checkbox" className="check" checked={notify} disabled={!smsReady} onChange={(e) => setNotify(e.target.checked)} />
         {smsReady ? "SMS the patient to rebook" : "SMS not set up: phone the patient"}
       </label>
       <div className="flex gap-2">
-        <button type="button" className="btn-primary !bg-state-danger text-sm" disabled={busy}
+        <button type="button" className="btn-danger text-sm" disabled={busy}
           onClick={async () => {
             setBusy(true);
             setError(null);

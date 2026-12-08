@@ -9,6 +9,7 @@ import {
   formatTime,
   isoWeekday,
 } from "@/lib/booking/slots";
+import { Icon } from "../../../_components/icons";
 
 type Props = {
   location: { slug: string; name: string; address: string; phone: string | null };
@@ -64,6 +65,42 @@ function icsFor(b: Booked): string {
     "END:VEVENT",
     "END:VCALENDAR",
   ].join("\r\n");
+}
+
+const STEPS = [
+  { key: "pick", label: "Time" },
+  { key: "details", label: "Your details" },
+  { key: "done", label: "Booked" },
+] as const;
+
+// Wayfinding: where the patient is in the three steps.
+function StepIndicator({ step }: { step: "pick" | "details" | "done" }) {
+  const current = STEPS.findIndex((s) => s.key === step);
+  return (
+    <ol className="flex items-center gap-2 text-xs text-text-secondary" aria-label="Booking steps">
+      {STEPS.map((s, i) => {
+        const state = i < current ? "done" : i === current ? "current" : "todo";
+        return (
+          <li key={s.key} className="flex items-center gap-2" aria-current={state === "current" ? "step" : undefined}>
+            <span
+              className={[
+                "flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-medium transition-colors",
+                state === "current"
+                  ? "bg-accent-dtm-green text-white"
+                  : state === "done"
+                    ? "bg-accent-dtm-green/20 text-state-success"
+                    : "border border-border-subtle",
+              ].join(" ")}
+            >
+              {state === "done" ? <Icon name="check" className="h-3 w-3" /> : i + 1}
+            </span>
+            <span className={state === "current" ? "text-text-primary font-medium" : ""}>{s.label}</span>
+            {i < STEPS.length - 1 ? <span aria-hidden="true" className="h-px w-5 bg-border-subtle" /> : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 export function BookingFlow({ location, type, today }: Props) {
@@ -186,20 +223,21 @@ export function BookingFlow({ location, type, today }: Props) {
   if (step === "done" && booked) {
     const ics = `data:text/calendar;charset=utf-8,${encodeURIComponent(icsFor(booked))}`;
     return (
-      <section className="p-6 space-y-4" aria-live="polite">
+      <section key="done" className="enter p-6 space-y-5" aria-live="polite">
+        <StepIndicator step="done" />
         <div className="flex items-center gap-3">
-          <span className="h-10 w-10 rounded-full bg-state-success/20 text-state-success flex items-center justify-center text-xl">
-            &#10003;
+          <span className="h-11 w-11 shrink-0 rounded-full bg-state-success/15 text-state-success flex items-center justify-center">
+            <Icon name="check" className="h-6 w-6" />
           </span>
           <div>
-            <h2 className="text-xl font-semibold">Your appointment is booked</h2>
+            <h2 className="text-2xl font-semibold heading-tight">Your appointment is booked</h2>
             <p className="text-sm text-text-secondary">
               {booked.smsSent ? "We sent the details to your cellphone." : "Please save these details."}
               {booked.emailSent ? " A copy is in your email." : ""}
             </p>
           </div>
         </div>
-        <dl className="grid grid-cols-[90px_1fr] gap-y-2 text-sm border-t border-border-subtle pt-4">
+        <dl className="grid grid-cols-[90px_1fr] gap-y-3 text-sm rounded-xl border border-border-subtle bg-bg-primary p-4">
           <dt className="text-text-secondary">What</dt>
           <dd>{booked.typeName} (in person)</dd>
           <dt className="text-text-secondary">When</dt>
@@ -214,7 +252,7 @@ export function BookingFlow({ location, type, today }: Props) {
             <span className="block text-text-secondary">{booked.locationAddress}</span>
           </dd>
           <dt className="text-text-secondary">Reference</dt>
-          <dd className="font-mono">{booked.reference}</dd>
+          <dd className="font-mono text-accent-teal">{booked.reference}</dd>
         </dl>
         <p className="text-sm text-text-secondary">
           Please arrive 10 minutes early and bring your ID, medical aid card, and any referral letter, scans or test results.
@@ -233,15 +271,18 @@ export function BookingFlow({ location, type, today }: Props) {
 
   if (step === "details" && slot) {
     return (
-      <form onSubmit={submit} className="p-6 space-y-4 max-w-lg">
-        <button type="button" className="text-sm text-text-secondary hover:text-accent-teal" onClick={() => setStep("pick")}>
-          &larr; Change time
-        </button>
-        <div className="rounded-lg border border-border-subtle bg-bg-primary px-4 py-3 text-sm">
+      <form key="details" onSubmit={submit} className="enter p-6 space-y-5 max-w-lg">
+        <StepIndicator step="details" />
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-border-subtle bg-bg-primary px-4 py-3 text-sm">
+          <div>
           <div className="font-medium">{formatDate(slot)}</div>
           <div className="text-text-secondary">
             {formatTime(slot)} &middot; {type.durationMinutes} min &middot; {location.name}
           </div>
+          </div>
+          <button type="button" className="press shrink-0 text-sm text-accent-teal hover:underline" onClick={() => setStep("pick")}>
+            Change
+          </button>
         </div>
         <div>
           <label className="label" htmlFor="bk-name">Full name *</label>
@@ -261,11 +302,11 @@ export function BookingFlow({ location, type, today }: Props) {
         </div>
         <fieldset>
           <legend className="label">Have you been to Dr Mtshali before? *</legend>
-          <div className="flex gap-4 text-sm">
-            <label className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="choice">
               <input type="radio" name="existing" checked={existing === "yes"} onChange={() => setExisting("yes")} /> Yes
             </label>
-            <label className="flex items-center gap-2">
+            <label className="choice">
               <input type="radio" name="existing" checked={existing === "no"} onChange={() => setExisting("no")} /> No, first visit
             </label>
           </div>
@@ -277,8 +318,8 @@ export function BookingFlow({ location, type, today }: Props) {
             <input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
           </label>
         </div>
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} required />
+        <label className="flex items-start gap-3 text-sm cursor-pointer">
+          <input type="checkbox" className="check mt-0.5" checked={consent} onChange={(e) => setConsent(e.target.checked)} required />
           <span>
             I agree that the practice may use these details to confirm and manage this appointment by SMS, email or phone.
             See the <Link href="/privacy" className="text-accent-teal" target="_blank">privacy notice</Link>.
@@ -287,30 +328,44 @@ export function BookingFlow({ location, type, today }: Props) {
         <p className="text-xs text-text-secondary">
           Please don&rsquo;t include medical details here. The doctor will discuss them with you at the appointment.
         </p>
-        {error ? <p className="text-sm text-state-danger" role="alert">{error}</p> : null}
-        <button className="btn-primary w-full sm:w-auto" disabled={submitting}>
-          {submitting ? "Booking…" : "Confirm booking"}
+        {error ? (
+          <p className="text-sm text-state-danger rounded-lg border border-state-danger/40 bg-state-danger/10 px-3 py-2" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <button className="btn-primary w-full !py-3 !rounded-lg text-base" disabled={submitting} aria-busy={submitting}>
+          {submitting ? (
+            <span className="inline-flex items-center gap-2">
+              <span aria-hidden="true" className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin motion-reduce:animate-none" />
+              Booking…
+            </span>
+          ) : (
+            "Confirm booking"
+          )}
         </button>
       </form>
     );
   }
 
   return (
-    <section className="grid md:grid-cols-[1fr_220px]">
-      <div className="p-5">
+    <section key="pick" className="enter grid md:grid-cols-[1fr_220px]">
+      <div className="p-5 sm:p-6">
+        <div className="mb-5">
+          <StepIndicator step="pick" />
+        </div>
         <div className="flex items-center justify-between mb-3">
-          <h2 className="font-semibold">{monthTitle.format(new Date(`${month}T00:00:00Z`))}</h2>
+          <h2 className="text-lg font-semibold heading-tight">{monthTitle.format(new Date(`${month}T00:00:00Z`))}</h2>
           <div className="flex gap-1">
-            <button type="button" className="btn-secondary !px-3 !py-1" disabled={!canGoBack}
-              aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>&lsaquo;</button>
-            <button type="button" className="btn-secondary !px-3 !py-1" disabled={!canGoForward}
-              aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>&rsaquo;</button>
+            <button type="button" className="btn-secondary !h-9 !w-9 !p-0 !rounded-full" disabled={!canGoBack}
+              aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}><Icon name="chevronLeft" /></button>
+            <button type="button" className="btn-secondary !h-9 !w-9 !p-0 !rounded-full" disabled={!canGoForward}
+              aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}><Icon name="chevronRight" /></button>
           </div>
         </div>
         <div className="grid grid-cols-7 gap-1 text-center text-xs text-text-secondary mb-1">
           {WEEKDAYS.map((d) => <div key={d}>{d}</div>)}
         </div>
-        <div className="grid grid-cols-7 gap-1" aria-busy={loading}>
+        <div className={`grid grid-cols-7 gap-1 transition-opacity ${loading ? "opacity-50" : ""}`} aria-busy={loading}>
           {grid.map((d, i) => {
             if (!d) return <div key={`e${i}`} />;
             const free = (days[d] ?? []).length > 0;
@@ -324,12 +379,12 @@ export function BookingFlow({ location, type, today }: Props) {
                 aria-pressed={selected}
                 aria-label={`${d}${free ? `, ${(days[d] ?? []).length} free times` : ", no free times"}`}
                 className={[
-                  "aspect-square rounded-md text-sm flex flex-col items-center justify-center",
+                  "press aspect-square rounded-full text-sm flex flex-col items-center justify-center",
                   selected
-                    ? "bg-accent-dtm-green text-white"
+                    ? "bg-accent-dtm-green text-white font-semibold shadow-[0_6px_16px_-6px_rgba(46,125,50,0.8)]"
                     : free
-                      ? "bg-bg-primary border border-border-subtle hover:border-accent-teal font-medium"
-                      : "text-text-secondary/50 cursor-not-allowed",
+                      ? "bg-accent-dtm-green/10 text-text-primary hover:bg-accent-dtm-green/25 font-medium"
+                      : "text-text-secondary/40 cursor-not-allowed",
                 ].join(" ")}
               >
                 {Number(d.slice(8))}
@@ -348,19 +403,19 @@ export function BookingFlow({ location, type, today }: Props) {
         ) : null}
         {error ? <p className="text-sm text-state-danger mt-3" role="alert">{error}</p> : null}
       </div>
-      <div className="p-5 border-t md:border-t-0 md:border-l border-border-subtle">
+      <div className="p-5 sm:p-6 border-t md:border-t-0 md:border-l border-border-subtle">
         {date ? (
           <>
-            <h3 className="text-sm font-medium mb-3">{formatDate(`${date}T10:00:00Z`)}</h3>
+            <h3 className="text-sm font-medium mb-3 md:mt-9">{formatDate(`${date}T10:00:00Z`)}</h3>
             {slots.length === 0 ? (
               <p className="text-sm text-text-secondary">No free times on this day.</p>
             ) : (
-              <ul className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+              <ul className={`grid grid-cols-3 gap-2 md:grid-cols-1 md:max-h-[380px] md:overflow-y-auto md:pr-1 md:pb-6 ${slots.length > 8 ? "scroll-fade" : ""}`}>
                 {slots.map((s) => (
                   <li key={s}>
                     <button
                       type="button"
-                      className="w-full btn-secondary"
+                      className="w-full btn-secondary !rounded-lg !py-2.5 font-medium hover:!border-accent-dtm-green hover:bg-accent-dtm-green/10"
                       onClick={() => {
                         setSlot(s);
                         setError(null);
@@ -375,7 +430,7 @@ export function BookingFlow({ location, type, today }: Props) {
             )}
           </>
         ) : (
-          <p className="text-sm text-text-secondary">Choose a day to see free times.</p>
+          <p className="text-sm text-text-secondary md:mt-9">Choose a day to see free times.</p>
         )}
       </div>
     </section>

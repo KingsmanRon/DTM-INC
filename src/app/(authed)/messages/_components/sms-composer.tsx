@@ -90,7 +90,7 @@ export function SmsComposer({ defaultDate, configured }: { defaultDate: string; 
   }
 
   return (
-    <section className="card space-y-4 max-w-3xl">
+    <section className="card space-y-5 max-w-3xl !rounded-2xl">
       {!configured ? (
         <p className="text-sm text-state-warning">
           SMS is not set up yet. Add ZOOMCONNECT_EMAIL and ZOOMCONNECT_TOKEN to the server environment. You can still preview.
@@ -105,7 +105,7 @@ export function SmsComposer({ defaultDate, configured }: { defaultDate: string; 
             ["custom_numbers", "Numbers I paste"],
           ] as [Audience, string][]
         ).map(([value, label]) => (
-          <label key={value} className="flex items-center gap-2 text-sm">
+          <label key={value} className="choice">
             <input
               type="radio"
               name="audience"

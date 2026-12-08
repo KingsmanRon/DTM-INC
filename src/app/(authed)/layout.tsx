@@ -37,25 +37,28 @@ export default async function AuthedLayout({ children }: { children: React.React
   return (
     <div className="min-h-screen flex flex-col">
       <IdleLogout timeoutMinutes={idleMinutes} />
-      <header className="border-b border-border-subtle bg-surface-elevated">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
-          <div className="flex items-center justify-between gap-3">
+      <header className="glass-header sticky top-0 z-30">
+        {/* Three columns on wide screens (brand | menu | user) so the menu sits
+            in the true centre of the bar; below lg it gets its own centred row. */}
+        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-6">
+          <div className="flex items-center justify-between gap-3 lg:justify-start">
             <Link href="/dashboard" prefetch={false} className="flex min-w-0 items-center gap-3">
-            <Image
-              src="/brand/logo.png"
-              alt="DTM INC. logo"
-              width={40}
-              height={40}
-              priority
-              className="h-10 w-10 rounded-full object-contain"
-            />
+              <Image
+                src="/brand/logo.png"
+                alt="DTM INC. logo"
+                width={40}
+                height={40}
+                priority
+                className="h-10 w-10 rounded-full object-contain"
+              />
               <span className="truncate font-semibold">{practiceName}</span>
             </Link>
-            <div className="flex items-center gap-2 text-sm text-text-secondary sm:hidden">
+            <div className="flex items-center gap-2 text-sm text-text-secondary lg:hidden">
               <span className="max-w-[9rem] truncate">{session.fullName}</span>
               <span className="px-2 py-0.5 text-xs rounded bg-bg-primary border border-border-subtle uppercase tracking-wide">
                 {session.role}
               </span>
+              <LogoutButton />
             </div>
           </div>
           {/* prefetch={false}: these are dynamic, cookie-bound pages. Letting
@@ -63,7 +66,7 @@ export default async function AuthedLayout({ children }: { children: React.React
               layout + target page server-side in the background (each one =
               getUser + app_users + practice_settings + the page's own query),
               multiplying Supabase REST/Auth traffic on idle. Navigate on click. */}
-          <nav className="w-full flex flex-wrap items-center gap-x-4 gap-y-2 text-sm sm:w-auto">
+          <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm">
             <Link href="/dashboard" prefetch={false} className="hover:text-accent-teal">Dashboard</Link>
             {session.role === "doctor" || session.role === "staff" ? (
               <>
@@ -83,14 +86,11 @@ export default async function AuthedLayout({ children }: { children: React.React
               </>
             ) : null}
           </nav>
-          <div className="hidden sm:ml-auto sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:gap-2 sm:text-sm sm:text-text-secondary">
-            <span>{session.fullName}</span>
+          <div className="hidden lg:flex lg:items-center lg:justify-end lg:gap-2 lg:text-sm lg:text-text-secondary">
+            <span className="truncate">{session.fullName}</span>
             <span className="px-2 py-0.5 text-xs rounded bg-bg-primary border border-border-subtle uppercase tracking-wide">
               {session.role}
             </span>
-            <LogoutButton />
-          </div>
-          <div className="flex justify-end sm:hidden">
             <LogoutButton />
           </div>
         </div>

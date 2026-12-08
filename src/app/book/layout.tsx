@@ -11,11 +11,11 @@ export const metadata: Metadata = {
 export default function BookLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-border-subtle bg-surface-elevated">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-3">
-          <Link href="/book" className="flex items-center gap-3 min-w-0">
+      <header className="glass-header sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-center">
+          <Link href="/book" className="press flex items-center gap-3 min-w-0">
             <Image src="/brand/logo.png" alt="" width={36} height={36} className="h-9 w-9 rounded-full object-contain" />
-            <span className="font-semibold truncate">Book an appointment</span>
+            <span className="font-semibold truncate heading-tight">Book an appointment</span>
           </Link>
         </div>
       </header>

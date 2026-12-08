@@ -49,7 +49,7 @@ export default async function MessagesPage() {
   return (
     <div className="space-y-6">
       <section>
-        <h1 className="text-2xl font-semibold mb-1">Messages</h1>
+        <h1 className="text-3xl font-semibold heading-tight mb-1">Messages</h1>
         <p className="text-text-secondary text-sm max-w-2xl">
           Send one SMS to many patients through Zoom Connect: appointment reminders, a closed day, a change of rooms.
           Each patient gets their own copy with their name and appointment time filled in.
@@ -61,11 +61,11 @@ export default async function MessagesPage() {
       <section className="space-y-2">
         <h2 className="section-title">Sent</h2>
         {(data ?? []).length === 0 ? (
-          <p className="card text-text-secondary text-sm">Nothing sent yet.</p>
+          <p className="card text-text-secondary text-sm text-center !py-10">Nothing sent yet.</p>
         ) : (
           <ul className="bg-surface-elevated border border-border-subtle rounded-xl divide-y divide-border-subtle overflow-hidden text-sm">
             {(data ?? []).map((b) => (
-              <li key={b.id} className="px-4 py-3 space-y-1">
+              <li key={b.id} className="px-5 py-4 space-y-1.5">
                 <div className="flex flex-wrap justify-between gap-2 text-xs text-text-secondary">
                   <span>
                     {AUDIENCE_LABEL[b.audience] ?? b.audience}

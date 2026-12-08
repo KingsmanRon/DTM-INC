@@ -94,7 +94,7 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
     <div className="space-y-6">
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold mb-1">Appointments</h1>
+          <h1 className="text-3xl font-semibold heading-tight mb-1">Appointments</h1>
           <p className="text-text-secondary text-sm max-w-2xl">
             In-person appointments patients booked online at{" "}
             <Link href="/book" className="text-accent-teal" target="_blank">/book</Link>.{" "}
@@ -102,11 +102,11 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
             {!bookingEnabled() ? " Online booking is switched off (BOOKING_ENABLED)." : ""}
           </p>
         </div>
-        <form className="flex items-center gap-2" action="/appointments">
-          <Link className="btn-secondary !px-3" href={`/appointments?date=${addDays(date, -1)}`} prefetch={false} aria-label="Previous day">&lsaquo;</Link>
+        <form className="flex flex-wrap items-center gap-2" action="/appointments">
+          <Link className="btn-secondary !h-10 !w-10 !p-0 !rounded-full" href={`/appointments?date=${addDays(date, -1)}`} prefetch={false} aria-label="Previous day"><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5l-5 5 5 5" /></svg></Link>
           <input type="date" name="date" defaultValue={date} className="input !w-auto" />
           <button className="btn-secondary">Go</button>
-          <Link className="btn-secondary !px-3" href={`/appointments?date=${addDays(date, 1)}`} prefetch={false} aria-label="Next day">&rsaquo;</Link>
+          <Link className="btn-secondary !h-10 !w-10 !p-0 !rounded-full" href={`/appointments?date=${addDays(date, 1)}`} prefetch={false} aria-label="Next day"><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M8 5l5 5-5 5" /></svg></Link>
           {date !== today ? <Link className="btn-secondary" href="/appointments" prefetch={false}>Today</Link> : null}
         </form>
       </section>
@@ -117,25 +117,25 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
           <span className="text-text-secondary font-normal">({booked.length} booked)</span>
         </h2>
         {closedToday.length > 0 ? (
-          <p className="text-sm text-state-warning">
+          <p className="text-sm text-state-warning rounded-lg border border-state-warning/30 bg-state-warning/10 px-3 py-2">
             Blocked for online booking: {closedToday.map((c) => c.reason).join(", ")}
           </p>
         ) : null}
         {booked.length === 0 ? (
-          <p className="card text-text-secondary text-sm">No appointments on this day.</p>
+          <p className="card text-text-secondary text-sm text-center !py-10">No appointments on this day.</p>
         ) : (
           <ul className="bg-surface-elevated border border-border-subtle rounded-xl divide-y divide-border-subtle overflow-hidden">
             {booked.map((r) => (
-              <li key={r.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <li key={r.id} className="flex flex-col gap-2 px-5 py-4 transition-colors hover:bg-bg-primary/60 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <div className="font-medium">
-                    <span className="font-mono mr-2">{formatTime(r.starts_at)}</span>
+                    <span className="font-mono mr-3 text-accent-teal">{formatTime(r.starts_at)}</span>
                     {r.patient_name}
-                    <span className="ml-2 text-xs px-2 py-0.5 rounded border border-border-subtle text-text-secondary">
+                    <span className="ml-2 text-xs px-2 py-0.5 rounded-full border border-border-subtle text-text-secondary">
                       {r.is_existing_patient ? "Existing patient" : "New patient"}
                     </span>
                   </div>
-                  <div className="text-xs text-text-secondary">
+                  <div className="text-xs text-text-secondary mt-1">
                     {r.appointment_types?.name} · {r.booking_locations?.name} · {formatSaMobile(r.patient_phone)}
                     {r.patient_email ? ` · ${r.patient_email}` : ""} · <span className="font-mono">{r.reference}</span>
                     {r.confirmation_sms_status ? ` · ${SMS_LABEL[r.confirmation_sms_status] ?? r.confirmation_sms_status}` : ""}
@@ -175,7 +175,7 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
         {(closures ?? []).length > 0 ? (
           <ul className="bg-surface-elevated border border-border-subtle rounded-xl divide-y divide-border-subtle overflow-hidden text-sm">
             {(closures ?? []).map((c) => (
-              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
                 <span>
                   {c.starts_on === c.ends_on ? c.starts_on : `${c.starts_on} to ${c.ends_on}`} · {c.reason}
                   <span className="text-text-secondary"> · {c.booking_locations?.name ?? "All rooms"}</span>
