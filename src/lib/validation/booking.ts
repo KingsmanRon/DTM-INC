@@ -36,7 +36,7 @@ export const BookAppointmentPayload = z.object({
     .optional()
     .or(z.literal("").transform(() => undefined)),
   existingPatient: z.boolean(),
-  consent: z.literal(true, { errorMap: () => ({ message: "Please agree so we can confirm by SMS." }) }),
+  consent: z.literal(true, { error: "Please agree so we can confirm by SMS." }),
   // Honeypot: real people never see or fill this field.
   website: z.string().max(0).optional(),
 });
@@ -50,7 +50,7 @@ export const ClosurePayload = z
   .object({
     startsOn: localDate,
     endsOn: localDate,
-    locationId: z.string().uuid().nullable(),
+    locationId: z.guid().nullable(),
     reason: z.string().trim().min(2, "Give a short reason, e.g. Theatre day.").max(200),
   })
   .refine((v) => v.endsOn >= v.startsOn, { message: "The end date is before the start date.", path: ["endsOn"] });

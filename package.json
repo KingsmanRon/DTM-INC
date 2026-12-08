@@ -28,11 +28,11 @@
     "aws4fetch": "1.0.20",
     "clsx": "^2.1.1",
     "file-type": "22.0.1",
-    "next": "^15.1.6",
+    "next": "^15.5.29",
     "perfect-freehand": "^1.2.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
@@ -40,9 +40,9 @@
     "@types/react-dom": "^19.0.0",
     "autoprefixer": "^10.4.20",
     "eslint": "^9.14.0",
-    "eslint-config-next": "^15.1.6",
-    "postcss": "^8.4.49",
-    "sharp": "^0.34.5",
+    "eslint-config-next": "^15.5.29",
+    "postcss": "^8.5.34",
+    "sharp": "^0.35.6",
     "tailwindcss": "^3.4.14",
     "tsx": "^4.22.4",
     "typescript": "^5.6.3",
@@ -50,5 +50,8 @@
   },
   "engines": {
     "node": "22.x"
+  },
+  "overrides": {
+    "postcss": "$postcss"
   }
 }

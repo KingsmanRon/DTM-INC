@@ -38,7 +38,7 @@ const name = z.string().trim().min(1).max(200).regex(NO_CONTROL);
 export const DeliveryReferral = z
   .object({
     case_reference: z.string().regex(/^REF-[0-9A-F]{8}$/),
-    referral_id: z.string().uuid(),
+    referral_id: z.guid(),
     received_at: z.string().datetime({ offset: true }),
     patient: z
       .object({
@@ -70,9 +70,9 @@ export const DeliveryReferral = z
 export const DeliveryRequest = z
   .object({
     schema_version: z.literal(DELIVERY_SCHEMA_VERSION),
-    execution_id: z.string().uuid(),
-    correlation_id: z.string().uuid(),
-    access_tenant_id: z.string().uuid(),
+    execution_id: z.guid(),
+    correlation_id: z.guid(),
+    access_tenant_id: z.guid(),
     data_mode: z.enum(["SYNTHETIC", "REAL"]),
     referral: DeliveryReferral,
   })

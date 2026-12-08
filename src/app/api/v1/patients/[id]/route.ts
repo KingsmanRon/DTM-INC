@@ -71,13 +71,13 @@ const PatientPatch = z.object({
     plan: z.string().nullable(),
   }).optional(),
   contact: z.object({
-    id: z.string().uuid().optional(),
+    id: z.guid().optional(),
     name: z.string().min(1),
     relationship: z.string().min(1),
     phone: z.string().min(7),
   }).optional(),
   referral: z.object({
-    id: z.string().uuid().optional(),
+    id: z.guid().optional(),
     referrer_type: z.enum(["gp", "specialist", "hospital", "self", "other"]),
     referrer_name: z.string().nullable(),
     referrer_phone: z.string().nullable(),
