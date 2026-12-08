@@ -4,6 +4,8 @@
 //
 //   ZOOMCONNECT_EMAIL     Zoom Connect account email (REST API "email" header)
 //   ZOOMCONNECT_TOKEN     Zoom Connect REST API token ("token" header)
+//   ZOOMCONNECT_API_BASE  Optional. One of the two documented base URLs (see
+//                         zoomconnect.ts); anything else turns SMS off.
 //   RESEND_API_KEY        Resend API key (re_...)
 //   BOOKING_EMAIL_FROM    Sender on a domain verified in Resend,
 //                         e.g. "Dr T Mtshali Inc. <bookings@example.co.za>"
@@ -11,7 +13,11 @@
 //   BOOKING_ENABLED       "true" opens the public /book pages
 import "server-only";
 
-export type SmsConfig = { enabled: true; email: string; token: string } | { enabled: false };
+export type SmsConfig =
+  | { enabled: true; email: string; token: string; baseUrl?: string }
+  | { enabled: false; reason?: "missing_credentials" | "invalid_base_url" };
+
+const ZOOMCONNECT_BASES = ["https://www.zoomconnect.com/app/api/rest/v1", "https://www.zoomconnect.com/api/rest/v1"];
 export type EmailConfig =
   | { enabled: true; apiKey: string; from: string; replyTo: string | null }
   | { enabled: false };
@@ -21,8 +27,10 @@ type Env = Record<string, string | undefined>;
 export function smsConfig(env: Env = process.env): SmsConfig {
   const email = env.ZOOMCONNECT_EMAIL?.trim();
   const token = env.ZOOMCONNECT_TOKEN?.trim();
-  if (!email || !token) return { enabled: false };
-  return { enabled: true, email, token };
+  if (!email || !token) return { enabled: false, reason: "missing_credentials" };
+  const base = env.ZOOMCONNECT_API_BASE?.trim().replace(/\/+$/, "");
+  if (base && !ZOOMCONNECT_BASES.includes(base)) return { enabled: false, reason: "invalid_base_url" };
+  return base ? { enabled: true, email, token, baseUrl: base } : { enabled: true, email, token };
 }
 
 export function emailConfig(env: Env = process.env): EmailConfig {

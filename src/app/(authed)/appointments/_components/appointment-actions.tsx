@@ -57,6 +57,59 @@ export function AppointmentRowActions({ id, reference, smsReady }: { id: string;
   );
 }
 
+// Move to another time. The picker is practice time (UTC+2); the database
+// checks hours, closures and clashes and refuses with a clear message.
+export function RescheduleAction({ id, reference, smsReady }: { id: string; reference: string; smsReady: boolean }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [when, setWhen] = useState("");
+  const [reason, setReason] = useState("");
+  const [notify, setNotify] = useState(smsReady);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!open) {
+    return (
+      <button type="button" className="btn-secondary text-sm sm:shrink-0" onClick={() => setOpen(true)}>
+        Move
+      </button>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 sm:w-72">
+      <label className="label !mb-0" htmlFor={`mv-${id}`}>New date and time</label>
+      <input id={`mv-${id}`} type="datetime-local" step={900} className="input text-sm" value={when}
+        onChange={(e) => setWhen(e.target.value)} />
+      <input className="input text-sm" placeholder="Reason (optional)" maxLength={300} value={reason}
+        onChange={(e) => setReason(e.target.value)} />
+      <label className="flex items-center gap-2 text-xs text-text-secondary">
+        <input type="checkbox" className="check" checked={notify} disabled={!smsReady} onChange={(e) => setNotify(e.target.checked)} />
+        {smsReady ? "SMS the patient the new time" : "SMS not set up: phone the patient"}
+      </label>
+      <div className="flex gap-2">
+        <button type="button" className="btn-primary text-sm" disabled={busy || !when}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            const r = await send(`/api/v1/appointments/${id}/reschedule`, "POST", {
+              startsAt: `${when}:00+02:00`,
+              reason: reason || undefined,
+              notifyPatient: notify,
+            });
+            setBusy(false);
+            if (!r.ok) return setError(r.message);
+            setOpen(false);
+            router.refresh();
+          }}>
+          {busy ? "Moving…" : `Move ${reference}`}
+        </button>
+        <button type="button" className="btn-secondary text-sm" disabled={busy} onClick={() => setOpen(false)}>Back</button>
+      </div>
+      {error ? <p className="text-xs text-state-danger" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
 export function RemoveClosureButton({ id }: { id: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);

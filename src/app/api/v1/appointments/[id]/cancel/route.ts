@@ -5,8 +5,8 @@ import { requireRole } from "@/lib/auth/session";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import { writeAudit } from "@/lib/audit/log";
 import { clientIp, handleRouteError, jsonError, jsonOk, parseJson } from "@/lib/api/http";
-import { smsConfig } from "@/lib/notify/config";
-import { sendSms } from "@/lib/notify/zoomconnect";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { queueAppointmentSms } from "@/lib/booking/notify";
 import { firstNameOf } from "@/lib/notify/sms-text";
 import { getPracticeName, siteUrl } from "@/lib/booking/data";
 import { practiceCancellationSms } from "@/lib/booking/messages";
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const { data: appt } = await supabase
       .from("appointments")
-      .select("patient_name, patient_phone, starts_at, booking_locations(phone)")
+      .select("patient_name, patient_phone, patient_id, starts_at, booking_locations(phone)")
       .eq("id", id)
       .maybeSingle();
 
@@ -42,23 +42,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let sms: string = "skipped";
     if (input.notifyPatient && appt) {
       const location = appt.booking_locations as unknown as { phone: string | null } | null;
-      const result = await sendSms(
-        [
-          {
-            recipientNumber: appt.patient_phone as string,
-            message: practiceCancellationSms({
-              practiceName: await getPracticeName(),
-              firstName: firstNameOf(appt.patient_name as string),
-              startsAt: row.starts_at,
-              reference: row.reference,
-              bookUrl: `${siteUrl()}/book`,
-              phone: location?.phone ?? null,
-            }),
-          },
-        ],
-        smsConfig()
-      );
-      sms = result.status;
+      // Queued reminders for this appointment were already made stale by the
+      // database when its status changed (appointments_settle_queued_sms).
+      sms = await queueAppointmentSms(getSupabaseAdmin(), {
+        purpose: "appointment_cancellation",
+        dedupeKey: `appt:${row.id}:cancelled`,
+        phone: appt.patient_phone as string,
+        body: practiceCancellationSms({
+          practiceName: await getPracticeName(),
+          firstName: firstNameOf(appt.patient_name as string),
+          startsAt: row.starts_at,
+          reference: row.reference,
+          bookUrl: `${siteUrl()}/book`,
+          phone: location?.phone ?? null,
+        }),
+        appointmentId: row.id,
+        patientId: (appt.patient_id as string | null) ?? null,
+      });
     }
 
     await writeAudit({

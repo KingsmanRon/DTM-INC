@@ -344,6 +344,10 @@ create table if not exists public.sms_dispatches (
   claim_token           uuid,
   claimed_at            timestamptz,
   claim_expires_at      timestamptz,
+  -- Which adapter sent it (src/lib/notify/sms-provider.ts). One provider is
+  -- active at a time; a second one needs (provider, provider_message_id) as
+  -- the key in apply_sms_status (docs/hardening/04-zoomconnect-api-contract.md).
+  provider              text not null default 'zoomconnect' check (provider ~ '^[a-z][a-z0-9_]{1,30}$'),
   provider_message_id   text unique,
   provider_status       text,
   submitted_at          timestamptz,
@@ -1034,6 +1038,12 @@ begin
   select * into v_settings from public.messaging_settings where id = 1;
   if v_credits > v_settings.max_campaign_credits then
     raise exception 'campaign_over_spend_limit' using errcode = 'PT422';
+  end if;
+  -- The worker spends at most daily_credit_limit a day. A larger campaign
+  -- would trickle out over several days (a closure notice arriving late), so
+  -- it is refused until the doctor raises the daily limit.
+  if v_credits > v_settings.daily_credit_limit then
+    raise exception 'campaign_over_daily_limit' using errcode = 'PT422';
   end if;
 
   update public.sms_campaigns set status = 'scheduled', scheduled_for = v_when,

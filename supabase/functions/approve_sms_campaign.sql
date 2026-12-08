@@ -46,6 +46,12 @@ begin
   if v_credits > v_settings.max_campaign_credits then
     raise exception 'campaign_over_spend_limit' using errcode = 'PT422';
   end if;
+  -- The worker spends at most daily_credit_limit a day. A larger campaign
+  -- would trickle out over several days (a closure notice arriving late), so
+  -- it is refused until the doctor raises the daily limit.
+  if v_credits > v_settings.daily_credit_limit then
+    raise exception 'campaign_over_daily_limit' using errcode = 'PT422';
+  end if;
 
   update public.sms_campaigns set status = 'scheduled', scheduled_for = v_when,
          approved_by = v_actor, approved_at = now(), approved_snapshot_sha256 = v_hash

@@ -26,7 +26,7 @@ type Booked = {
   locationAddress: string;
   locationPhone: string | null;
   manageUrl: string;
-  smsSent: boolean;
+  smsQueued: boolean;
   emailSent: boolean;
 };
 
@@ -232,7 +232,7 @@ export function BookingFlow({ location, type, today }: Props) {
           <div>
             <h2 className="text-2xl font-semibold heading-tight">Your appointment is booked</h2>
             <p className="text-sm text-text-secondary">
-              {booked.smsSent ? "We sent the details to your cellphone." : "Please save these details."}
+              {booked.smsQueued ? "We are sending the details to your cellphone." : "Please save these details."}
               {booked.emailSent ? " A copy is in your email." : ""}
             </p>
           </div>

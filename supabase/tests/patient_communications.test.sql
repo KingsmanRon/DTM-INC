@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(66);
+select plan(67);
 
 -- ── Fixtures (as superuser) ─────────────────────────────────────────────────
 insert into auth.users (instance_id, id, aud, role, email) values
@@ -183,6 +183,14 @@ select throws_ok($$ select public.approve_sms_campaign((select id from camp), re
   'PT409', null, 'a different snapshot is refused');
 select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 1, null) $$,
   'PT409', null, 'a different estimate is refused');
+reset role;
+update public.messaging_settings set daily_credit_limit = 1 where id = 1;
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
+select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, null) $$,
+  'PT422', 'campaign_over_daily_limit', 'a campaign larger than one day''s allowance is refused, not spread over days');
+reset role;
+update public.messaging_settings set daily_credit_limit = 300 where id = 1;
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
 select is(public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, null),
   'scheduled', 'the doctor approves exactly what was previewed');
 select is((select count(*)::int from public.sms_dispatches where campaign_id = (select id from camp) and status = 'queued'), 2,

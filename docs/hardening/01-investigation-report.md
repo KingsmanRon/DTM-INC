@@ -94,6 +94,8 @@ no idempotency key; each message carries a `dataField` that is searchable throug
 `SCHEDULING, SCHEDULED, UNKNOWN, SENT, FAILED, FAILED_REFUNDED, FAILED_OPTOUT, DELIVERED`;
 balance is in credits; delivery reports are POSTed with `nonce`, `nonce-date`, `messageId`,
 `status` and an HMAC-SHA1 `checksum` over the sorted parameters, plus an optional custom header.
+The verified contract, including the `/app/` base URL question, the per-message response
+handling and the non-reproducible checksum example, is in `04-zoomconnect-api-contract.md`.
 
 ## 7. Production migration risks
 

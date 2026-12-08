@@ -5,15 +5,19 @@
 //    period, horizon, closures, other bookings).
 // 2. book_appointment() writes the row; the database re-checks everything and
 //    its exclusion constraint settles two patients racing for one time.
-// 3. Confirm by SMS (Zoom Connect) and, if given, email (Resend). A failed
-//    message never undoes the booking: reception sees the status.
+// 3. Queue the SMS confirmation in the outbox (sent straight after the
+//    response, or by the next worker tick) and send the email (Resend). A
+//    failed message never undoes the booking: reception sees the status.
+//
+// Abuse: a shared, database-backed limit per client IP (hashed), failing
+// closed because every booking can cost an SMS; per-number and daily SMS caps
+// are enforced again when the message is queued.
 // 4. Audit without patient details: reference, type, rooms and time only.
 import type { NextRequest } from "next/server";
 import { clientIp, handleRouteError, jsonError, jsonOk, parseJson } from "@/lib/api/http";
 import { writeAudit } from "@/lib/audit/log";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
-import { bookingEnabled, emailConfig, smsConfig } from "@/lib/notify/config";
-import { sendSms } from "@/lib/notify/zoomconnect";
+import { bookingEnabled, emailConfig } from "@/lib/notify/config";
 import { sendEmail } from "@/lib/notify/resend";
 import { firstNameOf } from "@/lib/notify/sms-text";
 import {
@@ -26,7 +30,8 @@ import {
 } from "@/lib/booking/data";
 import { confirmationEmail, confirmationSms } from "@/lib/booking/messages";
 import { localDateOf } from "@/lib/booking/slots";
-import { allowRequest } from "@/lib/booking/rate-limit";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
+import { queueAppointmentSms } from "@/lib/booking/notify";
 import { BookAppointmentPayload } from "@/lib/validation/booking";
 
 export const runtime = "nodejs";
@@ -48,7 +53,8 @@ const TAKEN = "That time was just taken. Please choose another time.";
 export async function POST(req: NextRequest) {
   if (!bookingEnabled()) return jsonError(404, "not_found");
   try {
-    if (!allowRequest(`book:${clientIp(req) ?? "unknown"}`, 8, 10 * 60_000)) {
+    const admin = getSupabaseAdmin();
+    if (!(await consumeRateLimit(admin, "book", clientIp(req), 8, 600, true))) {
       return jsonError(429, "rate_limited", "Too many booking attempts. Please wait a few minutes or call the rooms.");
     }
     const input = await parseJson(req, BookAppointmentPayload);
@@ -62,7 +68,6 @@ export async function POST(req: NextRequest) {
     if (!(free[day] ?? []).includes(startsAt)) return jsonError(409, "slot_unavailable", TAKEN);
 
     const { token, sha256 } = newManageToken();
-    const admin = getSupabaseAdmin();
     const { data, error } = await admin
       .rpc("book_appointment", {
         p_location_slug: location.slug,
@@ -91,7 +96,9 @@ export async function POST(req: NextRequest) {
     }
 
     const booked = data as Booked;
-    const manageUrl = `${siteUrl()}/book/manage/${token}`;
+    // The token travels in the fragment: browsers never send it to a server,
+    // so it cannot land in access logs or a Referer header.
+    const manageUrl = `${siteUrl()}/book/manage#${token}`;
     const details = {
       firstName: firstNameOf(input.name),
       reference: booked.reference,
@@ -104,11 +111,16 @@ export async function POST(req: NextRequest) {
       manageUrl,
     };
 
-    const [sms, email] = await Promise.all([
-      sendSms([{ recipientNumber: input.phone, message: confirmationSms(details) }], smsConfig()),
+    const [smsStatus, email] = await Promise.all([
+      queueAppointmentSms(admin, {
+        purpose: "booking_confirmation",
+        dedupeKey: `appt:${booked.id}:confirmation`,
+        phone: input.phone,
+        body: confirmationSms(details),
+        appointmentId: booked.id,
+      }),
       input.email ? sendEmail({ to: input.email, ...confirmationEmail(details) }, emailConfig()) : Promise.resolve("no_email" as const),
     ]);
-    const smsStatus = sms.status === "not_configured" ? "not_configured" : sms.accepted > 0 ? "sent" : "failed";
     await admin.rpc("set_appointment_confirmation_status", {
       p_appointment_id: booked.id,
       p_sms_status: smsStatus,
@@ -143,7 +155,7 @@ export async function POST(req: NextRequest) {
       locationAddress: booked.location_address,
       locationPhone: booked.location_phone,
       manageUrl,
-      smsSent: smsStatus === "sent",
+      smsQueued: smsStatus === "queued",
       emailSent: email === "sent",
     });
   } catch (err) {

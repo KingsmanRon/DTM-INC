@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { AuthError, requireRole } from "@/lib/auth/session";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import { bookingEnabled, smsConfig } from "@/lib/notify/config";
-import { formatSaMobile } from "@/lib/booking/phone";
+import { formatMobile } from "@/lib/notify/phone";
 import { addDays, formatDate, formatTime, isLocalDate, localDateOf, localInstant } from "@/lib/booking/slots";
-import { AppointmentRowActions, ClosureForm, RemoveClosureButton } from "./_components/appointment-actions";
+import { AppointmentRowActions, ClosureForm, RemoveClosureButton, RescheduleAction } from "./_components/appointment-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -136,7 +136,7 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
                     </span>
                   </div>
                   <div className="text-xs text-text-secondary mt-1">
-                    {r.appointment_types?.name} · {r.booking_locations?.name} · {formatSaMobile(r.patient_phone)}
+                    {r.appointment_types?.name} · {r.booking_locations?.name} · {formatMobile(r.patient_phone)}
                     {r.patient_email ? ` · ${r.patient_email}` : ""} · <span className="font-mono">{r.reference}</span>
                     {r.confirmation_sms_status ? ` · ${SMS_LABEL[r.confirmation_sms_status] ?? r.confirmation_sms_status}` : ""}
                   </div>
@@ -146,7 +146,10 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
                     </Link>
                   ) : null}
                 </div>
-                <AppointmentRowActions id={r.id} reference={r.reference} smsReady={smsReady} />
+                <div className="flex flex-wrap gap-2 sm:shrink-0">
+                  <RescheduleAction id={r.id} reference={r.reference} smsReady={smsReady} />
+                  <AppointmentRowActions id={r.id} reference={r.reference} smsReady={smsReady} />
+                </div>
               </li>
             ))}
           </ul>
