@@ -103,9 +103,13 @@ message up instead (below).
 - `GET /messages/all?dataField=<id>&type=OUTBOUND&page=0&pageSize=10` returns
   `WebServiceMessages { webServiceMessages: [WebServiceMessage], page, pageSize, totalElements, totalPages }`.
   DTM matches `userDataField === <dispatch id>` exactly and does not trust
-  the server-side filter alone. If nothing matches twice, at least 10
-  minutes apart, the message may be queued again (bounded by
-  `max_attempts`). Otherwise a person decides.
+  the server-side filter alone. Zoom Connect does not document that an
+  empty search proves a message was never accepted (its index can lag a
+  send that timed out), so a miss is never treated as "not sent". The first
+  miss checks again 10 minutes later; the second moves the message to
+  `needs_review`, where the doctor checks the Zoom Connect dashboard and
+  either sends it once more or marks it as not sent. Nothing is resent
+  automatically, so a duplicate SMS or charge needs a human decision.
 - `GET /messages/{messageId}` returns `WebServiceMessage { messageId, messageStatus, creditCost, userDataField, toNumber, … }`.
 - `GET /account/balance` returns `{ creditBalance }`.
 

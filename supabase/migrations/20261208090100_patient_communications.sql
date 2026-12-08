@@ -773,8 +773,12 @@ revoke all on function public.sms_dispatches_to_reconcile(int) from public, anon
 grant execute on function public.sms_dispatches_to_reconcile(int) to service_role;
 
 -- Outcome of searching the provider for a message by its dataField (= id).
--- Found: it was submitted. Not found twice, at least 10 minutes apart: safe to
--- queue again (bounded by max_attempts), otherwise a person decides.
+-- Found: it was submitted. Not found: the provider does not promise that a
+-- missing search result means the message was never accepted (its search can
+-- lag, and a send that timed out may still be in flight), so a miss never
+-- requeues automatically. The first miss checks again 10 minutes later; the
+-- second hands the message to a person (needs_review), who can see the risk of
+-- a duplicate SMS and charge before deciding with resolve_sms_dispatch.
 create or replace function public.record_sms_reconcile(
   p_id uuid, p_found boolean, p_provider_message_id text, p_provider_status text
 )
@@ -804,14 +808,10 @@ begin
     v_new := 'unknown';
     update public.sms_dispatches set reconcile_checks = d.reconcile_checks + 1,
       next_check_at = now() + interval '10 minutes', updated_at = now() where id = p_id;
-  elsif d.attempts < d.max_attempts then
-    v_new := 'queued';
-    update public.sms_dispatches set status = 'queued', reconcile_checks = 0, next_check_at = null,
-      send_after = now(), claimed_at = null, updated_at = now() where id = p_id;
   else
     v_new := 'needs_review';
-    update public.sms_dispatches set status = 'needs_review', next_check_at = null,
-      last_error = 'not_found_after_reconcile', updated_at = now() where id = p_id;
+    update public.sms_dispatches set status = 'needs_review', reconcile_checks = d.reconcile_checks + 1,
+      next_check_at = null, last_error = 'not_found_after_reconcile', updated_at = now() where id = p_id;
   end if;
   return v_new;
 end;

@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(67);
+select plan(73);
 
 -- ── Fixtures (as superuser) ─────────────────────────────────────────────────
 insert into auth.users (instance_id, id, aud, role, email) values
@@ -121,7 +121,24 @@ reset role;
 update public.sms_dispatches set next_check_at = now() - interval '1 minute' where id = (select id from claim1_ids where n = 3);
 select pg_temp.as_service();
 select is(public.record_sms_reconcile((select id from claim1_ids where n = 3), false, null, null), 'unknown', 'not found once: check again later');
-select is(public.record_sms_reconcile((select id from claim1_ids where n = 3), false, null, null), 'queued', 'not found twice: safe to queue again');
+select is(public.record_sms_reconcile((select id from claim1_ids where n = 3), false, null, null), 'needs_review', 'not found twice: a person decides, never an automatic resend');
+select is((select status from public.sms_dispatches where id = (select id from claim1_ids where n = 3)), 'needs_review', 'attempts remaining do not requeue an ambiguous send');
+select is((select count(*)::int from public.claim_sms_dispatches(10, 60)), 0, 'a message under review cannot be claimed');
+select is(public.record_sms_reconcile((select id from claim1_ids where n = 3), false, null, null), 'ignored', 'a late lookup does not move a reviewed message');
+
+-- The doctor decides: only the doctor, only from review, at most one more try.
+reset role;
+grant select on claim1_ids to authenticated;
+select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
+select throws_ok(format('select public.resolve_sms_dispatch(%L, %L)', (select id from claim1_ids where n = 3), 'requeue'),
+  '42501', null, 'staff cannot resend a message under review');
+select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
+select lives_ok(format('select public.resolve_sms_dispatch(%L, %L)', (select id from claim1_ids where n = 3), 'requeue'),
+  'the doctor can resend after review');
+reset role;
+select is((select status || ':' || (max_attempts - attempts)::text from public.sms_dispatches where id = (select id from claim1_ids where n = 3)),
+  'queued:1', 'a resend is queued with exactly one more attempt');
+select pg_temp.as_service();
 create temp table claim3 as select * from public.claim_sms_dispatches(10, 60);
 select public.record_sms_results((select claim_token from claim3 limit 1),
   jsonb_build_array(jsonb_build_object('id', (select id from claim3 limit 1), 'outcome', 'unknown')));
@@ -132,7 +149,7 @@ reset role;
 update public.sms_dispatches set status = 'unknown', attempts = max_attempts, reconcile_checks = 1,
   provider_message_id = null, next_check_at = now() where id = (select id from claim1_ids where n = 2);
 select pg_temp.as_service();
-select is(public.record_sms_reconcile((select id from claim1_ids where n = 2), false, null, null), 'needs_review', 'out of attempts: a person decides');
+select is(public.record_sms_reconcile((select id from claim1_ids where n = 2), false, null, null), 'needs_review', 'out of attempts: a person decides too');
 
 select is((select outcome from public.enqueue_sms_dispatch('appointment_reminder', 'test:r2', '+27821110004', 'ZA', 'Reminder', 1)), 'queued', 'another reminder');
 create temp table claim4 as select * from public.claim_sms_dispatches(10, 60);

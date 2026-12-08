@@ -154,7 +154,7 @@ export default async function MessagesPage() {
         <section className="space-y-2" aria-labelledby="review-title">
           <h2 id="review-title" className="section-title">Needs a decision</h2>
           <p className="text-sm text-text-secondary max-w-2xl">
-            Zoom Connect could not confirm whether these were sent. Sending again may give the patient a second copy.
+            Zoom Connect could not confirm whether these were sent. Check the message in the Zoom Connect dashboard first: sending again may give the patient a second copy and cost a second charge.
           </p>
           <ul className="bg-surface-elevated border border-border-subtle rounded-xl divide-y divide-border-subtle text-sm">
             {(review.data ?? []).map((d) => (

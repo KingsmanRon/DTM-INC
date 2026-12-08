@@ -80,6 +80,7 @@ export function ReviewActions({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function resolve(resolution: "requeue" | "mark_failed") {
+    if (resolution === "requeue" && !window.confirm("This message may already have reached the patient. Send it again anyway?")) return;
     setBusy(true);
     setError(null);
     try {

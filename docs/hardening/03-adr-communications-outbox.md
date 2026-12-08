@@ -21,7 +21,8 @@ that runs on a schedule. Vercel crons in this project run daily, and every run i
 - **Ambiguous outcomes are never blindly retried.** A timeout, 5xx, network error or an expired claim
   marks the message `unknown`. The reconciler searches Zoom Connect by `dataField = dispatch id`:
   found means submitted (with the provider id); not found on two checks at least 10 minutes apart
-  means it is safe to re-queue (bounded attempts); past the limit it goes to `needs_review`. A
+  sends it to `needs_review`, because the provider does not guarantee that a missing search result
+  means non-acceptance. Only the doctor can resend from review (one more attempt). A
   per-message provider error is a definite rejection (`failed`, never retried).
 - **A 2xx is not delivery.** Only a delivery report or a status lookup moves a message to
   `delivered` / `failed`. Delivery events are stored append-only with a unique nonce; status only
