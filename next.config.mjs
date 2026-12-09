@@ -44,6 +44,15 @@ const nextConfig = {
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
       },
+      // Patient document exports: the route's own no-store and no-referrer must
+      // not be weakened by the site-wide values above (later entries win).
+      {
+        source: "/api/v1/patients/:id/documents/export",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, no-cache, max-age=0, must-revalidate" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
     ];
   },
 };
