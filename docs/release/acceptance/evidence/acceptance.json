@@ -1,7 +1,7 @@
 {
-  "ran_at": "2026-12-09T01:43:46.449Z",
+  "ran_at": "2026-12-09T05:56:34.602Z",
   "app": "http://localhost:3000",
-  "passed": 52,
+  "passed": 58,
   "failed": 0,
   "results": [
     {
@@ -173,6 +173,42 @@
       "detail": "HTTP 415 invalid_file_content"
     },
     {
+      "area": "protected writes",
+      "check": "the Data API refuses direct document insert, rename and archive, and patient updates, for a signed-in user",
+      "result": "PASS",
+      "detail": "document insert 403/42501, document rename 403/42501, document archive 403/42501, patient update 403/42501"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff renames a document through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "stored as \"Renamed synthetic.pdf\", 1 audit event"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff edits the patient's demographics through the app (update_patient_bundle, audited)",
+      "result": "PASS",
+      "detail": "address updated, audited"
+    },
+    {
+      "area": "protected writes",
+      "check": "doctor archives and unarchives the patient through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "archived, then active again; 2 audit events"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff archives a document through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "archived, 1 audit event"
+    },
+    {
+      "area": "protected writes",
+      "check": "the audit events drain into the hash chain and the chain verifies",
+      "result": "PASS",
+      "detail": "5 mutation entries chained, 0 pending, chain verifies"
+    },
+    {
       "area": "billing",
       "check": "doctor opens billing and the export preview responds",
       "result": "PASS",
@@ -182,7 +218,7 @@
       "area": "audit",
       "check": "admin reads the audit log; the chain verifies",
       "result": "PASS",
-      "detail": "{\"ok\":true,\"mode\":\"incremental\",\"checked\":87,\"from_position\":0,\"checked_at\":\"2026-12-09T01:43:42.569Z\"}"
+      "detail": "{\"ok\":true,\"mode\":\"incremental\",\"checked\":0,\"from_position\":93,\"checked_at\":\"2026-12-09T05:56:30.929Z\"}"
     },
     {
       "area": "backup",
@@ -314,7 +350,7 @@
       "area": "integrity",
       "check": "record counts only grew; audit chain still verifies",
       "result": "PASS",
-      "detail": "1791 patients, 92 audit rows, 142 referrals"
+      "detail": "1791 patients, 98 audit rows, 142 referrals"
     }
   ]
 }

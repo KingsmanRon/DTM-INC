@@ -1,0 +1,16 @@
+authenticated privileges on patient_documents	SELECT
+authenticated privileges on patients	SELECT
+clinical write policies left	0
+roles policies	roles_read_authenticated
+write_audit_entry EXECUTE	audit_writer,service_role
+compression functions with search_path=public, pg_temp	4
+set_updated_at settings	none
+drifted functions at repository code	25
+patient-documents bucket limit	26214400
+reservation seq > 0 validated	true
+identity guardrail validated	true
+sms_enabled	0
+birthday_enabled	0
+referrals backfilled from ACCESS	140
+doctors without MFA	0
+history rows	76

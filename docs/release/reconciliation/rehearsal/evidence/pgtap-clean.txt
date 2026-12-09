@@ -1,0 +1,2 @@
+Files=10, Tests=390,  2 wallclock secs ( 0.06 usr  0.01 sys +  0.10 cusr  0.01 csys =  0.18 CPU)
+Result: PASS

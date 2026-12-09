@@ -27,7 +27,10 @@ const env = Object.fromEntries(
 const SERVICE = env.SUPABASE_SERVICE_ROLE_KEY;
 const ANON = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const CRON = env.CRON_SECRET;
-const EV = "docs/release/acceptance/evidence";
+const EV = process.env.ACCEPTANCE_EVIDENCE ?? "docs/release/acceptance/evidence";
+// ACCEPTANCE_AREAS=a,b runs only those areas (for example, the protected-write
+// checks against the app currently in production).
+const AREAS = process.env.ACCEPTANCE_AREAS ? new Set(process.env.ACCEPTANCE_AREAS.split(",")) : null;
 // The app's CSP allows connections to https://*.supabase.co only (correct for
 // production). The local Supabase API is http://127.0.0.1:54321, so the local
 // browser bypasses CSP; against staging on *.supabase.co set BYPASS_CSP=false.
@@ -40,6 +43,7 @@ function record(area, check, pass, detail = "") {
   console.log(`${pass ? "PASS" : "FAIL"}  ${area}: ${check}${detail ? `  (${String(detail).slice(0, 160)})` : ""}`);
 }
 async function step(area, check, fn) {
+  if (AREAS && !AREAS.has(area)) return;
   try {
     const out = await fn();
     record(area, check, out !== false, typeof out === "string" ? out : "");
@@ -287,6 +291,7 @@ try {
     const bytes = Buffer.from(await (await fetch(dl.body.url)).arrayBuffer());
     assert(sha256(bytes) === sha256(PDF), "downloaded bytes differ");
     ctx.storageKey = init.body.storageKey;
+    ctx.docId = docId;
     return "sha256 identical";
   });
   await step("documents", "objects are not publicly readable (no public URL, anon refused)", async () => {
@@ -301,6 +306,93 @@ try {
     const fin = await post(ctx.staff.api, `/api/v1/patients/${ctx.patientId}/documents/finalize`, { storageKey: init.body.storageKey, filename: "fake.pdf", category: "other", mime: "application/pdf" });
     assert(fin.status >= 400, `HTTP ${fin.status}`);
     return `HTTP ${fin.status} ${fin.body.error ?? ""}`;
+  });
+
+  // Protected writes (production never applied 20261016071633; package 2 R12
+  // showed historical direct writes). With direct table writes revoked, each
+  // operation production performed directly must still work through the app,
+  // with an audit event, and the Data API must refuse the direct form.
+  const auditEvents = (entityId) => Number(sql(`select (select count(*) from public.audit_log_outbox where payload_json->>'entityId' = '${entityId}')
+    + (select count(*) from public.audit_logs where entity_id = '${entityId}')`));
+  const rest = async (method, path, token, body) => {
+    const r = await fetch(`${SUPA}/rest/v1/${path}`, {
+      method, headers: { apikey: ANON, Authorization: `Bearer ${token}`, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify(body),
+    });
+    const text = await r.text();
+    return { status: r.status, code: (() => { try { return JSON.parse(text).code; } catch { return ""; } })() };
+  };
+  await step("protected writes", "the Data API refuses direct document insert, rename and archive, and patient updates, for a signed-in user", async () => {
+    const t = await fetch(`${SUPA}/auth/v1/token?grant_type=password`, {
+      method: "POST", headers: { apikey: ANON, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: USERS.staff.email, password: PASSWORD }),
+    }).then((r) => r.json());
+    assert(t.access_token, "no staff token");
+    const before = sql(`select concat_ws('|', d.original_filename, d.archived_at, p.surname, p.address, (select count(*) from public.patient_documents where patient_id = p.id))
+      from public.patients p join public.patient_documents d on d.patient_id = p.id where d.id = '${ctx.docId}'`);
+    const attempts = {
+      "document insert": await rest("POST", "patient_documents", t.access_token, { patient_id: ctx.patientId, category: "other", storage_key: `${ctx.patientId}/direct.pdf`,
+        original_filename: "direct.pdf", mime_type: "application/pdf", file_size: 10, sha256_hash: "0".repeat(64), uploaded_by: USERS.staff.id }),
+      "document rename": await rest("PATCH", `patient_documents?id=eq.${ctx.docId}`, t.access_token, { original_filename: "direct-rename.pdf" }),
+      "document archive": await rest("PATCH", `patient_documents?id=eq.${ctx.docId}`, t.access_token, { archived_at: new Date().toISOString() }),
+      "patient update": await rest("PATCH", `patients?id=eq.${ctx.patientId}`, t.access_token, { surname: "Direct" }),
+    };
+    const after = sql(`select concat_ws('|', d.original_filename, d.archived_at, p.surname, p.address, (select count(*) from public.patient_documents where patient_id = p.id))
+      from public.patients p join public.patient_documents d on d.patient_id = p.id where d.id = '${ctx.docId}'`);
+    for (const [k, r] of Object.entries(attempts)) assert(r.status >= 400 && r.code === "42501", `${k}: HTTP ${r.status} ${r.code}`);
+    assert(before === after, "a direct write changed data");
+    return Object.entries(attempts).map(([k, r]) => `${k} ${r.status}/${r.code}`).join(", ");
+  });
+  await step("protected writes", "staff renames a document through the app (service RPC, audited)", async () => {
+    const n = auditEvents(ctx.docId);
+    const r = await patch(ctx.staff.api, `/api/v1/patients/${ctx.patientId}/documents/${ctx.docId}`, { filename: "Renamed synthetic" });
+    assert(r.status === 200, `HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 160)}`);
+    const name = sql(`select original_filename from public.patient_documents where id = '${ctx.docId}'`);
+    assert(name === "Renamed synthetic.pdf", `stored name ${name}`);
+    assert(auditEvents(ctx.docId) === n + 1, "no audit event");
+    return `stored as "${name}", 1 audit event`;
+  });
+  await step("protected writes", "staff edits the patient's demographics through the app (update_patient_bundle, audited)", async () => {
+    const n = auditEvents(ctx.patientId);
+    const r = await patch(ctx.staff.api, `/api/v1/patients/${ctx.patientId}`, { address: "2 Synthetic Street" });
+    assert(r.status === 200, `HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 160)}`);
+    const addr = sql(`select address from public.patients where id = '${ctx.patientId}'`);
+    assert(addr === "2 Synthetic Street", `stored address ${addr}`);
+    assert(auditEvents(ctx.patientId) > n, "no audit event");
+    return "address updated, audited";
+  });
+  await step("protected writes", "doctor archives and unarchives the patient through the app (service RPC, audited)", async () => {
+    const n = auditEvents(ctx.patientId);
+    const a = await post(ctx.doctor.api, `/api/v1/patients/${ctx.patientId}/archive`, {});
+    assert(a.status === 200, `archive HTTP ${a.status}: ${JSON.stringify(a.body).slice(0, 160)}`);
+    const archived = sql(`select status from public.patients where id = '${ctx.patientId}'`);
+    const u = await post(ctx.doctor.api, `/api/v1/patients/${ctx.patientId}/unarchive`, {});
+    assert(u.status === 200, `unarchive HTTP ${u.status}: ${JSON.stringify(u.body).slice(0, 160)}`);
+    const active = sql(`select status from public.patients where id = '${ctx.patientId}'`);
+    assert(archived === "archived" && active === "active", `${archived} then ${active}`);
+    assert(auditEvents(ctx.patientId) >= n + 2, "missing audit events");
+    return "archived, then active again; 2 audit events";
+  });
+  await step("protected writes", "staff archives a document through the app (service RPC, audited)", async () => {
+    const n = auditEvents(ctx.docId);
+    const res = await json(await ctx.staff.api.delete(`/api/v1/patients/${ctx.patientId}/documents/${ctx.docId}`, { data: { reason: "synthetic acceptance" } }));
+    assert(res.status === 200, `HTTP ${res.status}: ${JSON.stringify(res.body).slice(0, 160)}`);
+    assert(sql(`select archived_at is not null from public.patient_documents where id = '${ctx.docId}'`) === "t", "not archived");
+    assert(auditEvents(ctx.docId) === n + 1, "no audit event");
+    return "archived, 1 audit event";
+  });
+  await step("protected writes", "the audit events drain into the hash chain and the chain verifies", async () => {
+    const d = await fetch(`${APP}/api/v1/internal/drain-audit-outbox`, { headers: { Authorization: `Bearer ${CRON}` } });
+    assert(d.status === 200, `drain HTTP ${d.status}`);
+    const pending = sql(`select count(*) from public.audit_log_outbox where processed_at is null and dead_lettered_at is null
+      and payload_json->>'entityId' in ('${ctx.docId}', '${ctx.patientId}')`);
+    const chained = sql(`select count(*) from public.audit_logs where entity_id in ('${ctx.docId}', '${ctx.patientId}')
+      and action::text in ('document_rename', 'document_remove', 'document_archive', 'patient_update', 'patient_archive', 'patient_unarchive')`);
+    const v = await fetch(`${APP}/api/v1/internal/verify-audit-chain`, { headers: { Authorization: `Bearer ${CRON}` } });
+    assert(pending === "0", `${pending} events still pending`);
+    assert(Number(chained) >= 4, `only ${chained} mutation entries in the chain`);
+    assert(v.status === 200, `verify HTTP ${v.status}`);
+    return `${chained} mutation entries chained, 0 pending, chain verifies`;
   });
 
   await step("billing", "doctor opens billing and the export preview responds", async () => {

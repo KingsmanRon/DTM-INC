@@ -359,8 +359,9 @@ async function reconcile(client: SupabaseClient, before: { total: number; archiv
   console.log(`§11.3 compressed rows with NULL original_storage_key: ${orphanCompressed ?? "?"} ` +
     `(${(orphanCompressed ?? 0) === 0 ? "OK" : "FAIL"})`);
   console.log("§11.6 status histogram (watch for in_progress/uploaded/verified residue):");
-  for (const r of (counts ?? []) as { compression_status: string; n: number }[]) {
-    console.log(`        ${r.compression_status.padEnd(12)} ${r.n}`);
+  // Production has NULL statuses (documents never queued for compression).
+  for (const r of (counts ?? []) as { compression_status: string | null; n: number }[]) {
+    console.log(`        ${(r.compression_status ?? "(none)").padEnd(12)} ${r.n}`);
   }
 }
 
