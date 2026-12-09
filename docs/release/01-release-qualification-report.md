@@ -1,14 +1,20 @@
 # Release qualification report: DTM, go-live Friday 11 December 2026
 
-> **Update, 9 December 2026 (after G0 and package 2):** G0 found material
+> **Update, 9 December 2026 (after packages 2 and 3):** G0 found material
 > production drift, and package 2 confirmed its exact shape. The 11 December
 > GO path below no longer applies. `reconciliation/README.md` holds the
-> classification, the direct-write investigation, the revised G1 sequence
-> and the current decision. The reconciliation is rebuilt on the exact
-> production definitions and rehearsed (pgTAP 339 and 390, acceptance 58/58,
-> and 20/20 for the deployed app under the restrictive grants). G1 and G2
-> remain NO-GO until read-only package 3 has run, the backup position is
-> qualified and the owner has approved.
+> classification, the direct-write investigation and the current decision.
+> The reconciliation is rebuilt on the exact production definitions,
+> rehearsed (pgTAP 339 and 390, acceptance 58/58, and 20/20 for the deployed
+> app under the restrictive grants), and merged into the integration branch
+> (PR #135). Package 3 passed on production (P00 24/24, P02 25/25). The
+> release candidate is frozen at tag `rc-2026-12-09`. G1 and G2 remain NO-GO
+> until all of the following are done; G1 is executed with
+> `09-g1-execution-checklist.md`:
+>
+> - the second direct-write observation, after two clinic days;
+> - backup qualification;
+> - owner approval.
 
 **Decision as of 9 December 2026: NO-GO for production.** **GO for staging and
 for the read-only production inspection.**
@@ -91,7 +97,7 @@ All of them are needed for a safe deployment; none is a business feature.
 
 | Area | Result | Class | Detail |
 | --- | --- | --- | --- |
-| Schema reconciliation | Rebuilt on package 2's exact definitions and rehearsed end to end. Package 3 pending. | **B** (B-01, B-21, B-23) | `rehearsal/README.md`, `prod-inspection/README.md` |
+| Schema reconciliation | Rebuilt on package 2's exact definitions, rehearsed end to end, merged; package 3 passed. Second P01 observation pending. | **B** (B-21) | `rehearsal/README.md`, `prod-inspection/README.md` |
 | Backup and recovery | No off-site database copy. Supabase backup status unknown. Restore rehearsed locally. | **B** (B-02 to B-05) | `03-backup-and-recovery.md` |
 | Migration rehearsal | Counts unchanged; patients and audit byte-identical; ACCESS backfill 140/140; DOB dry run writes nothing; 0 differences from a clean build; restore identical | V | `rehearsal/` |
 | Postgres version | Verified on 17.12 and 15.8. Production version to be read from q00. | V / AE | `rehearsal/evidence/pgtap-postgres15.txt` |

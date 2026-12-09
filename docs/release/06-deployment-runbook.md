@@ -70,13 +70,14 @@ If production differs, stop. Reconcile with a reviewed migration and repeat G0.
 
 ## G1: database
 
-> **Superseded in part (9 December 2026).** G0 found production drift. Steps
-> 3–6 below are replaced by `reconciliation/README.md` §6: repair 63
-> versions, then `db push --include-all`, which must list exactly 9
-> migrations (the never-applied `20261016071633`, the two reconciliation
-> migrations, and the six release migrations). G1 stays NO-GO until
-> package 3 meets `reconciliation/README.md` §4, B-02 to B-04 are closed and
-> the owner has approved.
+> **Superseded (9 December 2026).** G0 found production drift. Execute G1
+> with `09-g1-execution-checklist.md`, which replaces steps 1–6 below. It
+> repairs 63 versions, then runs `db push --include-all`, which must list
+> exactly 9 migrations. G1 stays NO-GO until all of the following are done:
+>
+> - the second P01 observation (B-21);
+> - B-02 to B-05;
+> - owner approval.
 
 1. Record the time of the newest completed Supabase backup and whether PITR
    is on.

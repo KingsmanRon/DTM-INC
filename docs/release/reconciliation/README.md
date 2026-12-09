@@ -120,7 +120,7 @@ either committed file is stale.
 ## 4. Package 3: read-only, for ChatGPT's Supabase connection
 
 File: [`inspection-3.sql`](inspection-3.sql)
-(`https://github.com/KingsmanRon/DTM-INC/blob/claude/production-schema-reconciliation/docs/release/reconciliation/inspection-3.sql`).
+(`https://github.com/KingsmanRon/DTM-INC/blob/claude/friendly-tesla-mam2y7/docs/release/reconciliation/inspection-3.sql`).
 It contains three single `SELECT` statements and returns metadata and counts
 only: no patient data, no secrets.
 
@@ -238,13 +238,14 @@ On the morning of G1, re-run package 1, P00 and P02: no new drift.
 
 | Gate | Status | Closes when |
 | --- | --- | --- |
-| G0 | **Done.** Packages 1 and 2 have run; the drift is classified. | — |
-| Reconciliation | **Built and rehearsed** on production's exact shape | Package 3: P00 24/24, P02 25/25, and P01 unchanged over two or more clinic days (B-01, B-21, B-23) |
-| G1 | **NO-GO** | Package 3 as above; backup position and dumps (B-02, B-03, B-04); owner approval (B-07) |
+| G0 | **Done.** Packages 1, 2 and 3 have run; the drift is classified. | — |
+| Reconciliation | **Done.** Built and rehearsed on production's exact shape. Package 3 (9 Dec): P00 24/24, P02 25/25 (`evidence/package3-production.md`). Merged into the integration branch (PR #135). | — |
+| Revoke observation | **Open.** First P01 on 9 Dec 08:23 SAST: 4,172 | A second P01, at least two full clinic days later, unchanged (B-21) |
+| G1 | **NO-GO** | Second P01; backup position and dumps (B-02 to B-05); owner approval (B-07). Execute with `../09-g1-execution-checklist.md`. |
 | G2 | **NO-GO** | G1 complete, plus the G2 conditions in `../08-blocker-register.md` |
 
 Passing tests do not mean production is ready. They show the procedure works
-on the shape packages 1 and 2 describe. Package 3 checks the remaining
+on the shape packages 1 and 2 describe. Package 3 checked the remaining
 assumptions on production itself.
 
 Backups: the ledger records 2,951 active backed-up objects and 107 removed
