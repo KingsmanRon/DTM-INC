@@ -1,0 +1,9 @@
+patients	1790	00821b1f2c007447467af4535402bf2e
+documents (incl. production-only columns)	597	8b40f2be0e793a2cef14a75109526efb
+audit_logs	71	a386e9d186560e2dcbe241ea5dae061e
+audit outbox	4942	72fba10627c58aa8f94032fc65e25cb9
+audit outbox dead-lettered unprocessed	4942	
+file_number_reservations	2	3d2cb58d1c9772141d6c287ac65a4b51
+consent_records	0	
+clinical_notes	358	92c688728d0c553a2daac0bf2955fdd3
+patient_referrals	596	a3b86ea66b85a38084eed48deea5693d

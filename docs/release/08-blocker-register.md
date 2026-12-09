@@ -13,7 +13,7 @@ whatever else it is waiting on.
 
 | ID | Item | Class | Owner | Closes when |
 | --- | --- | --- | --- | --- |
-| B-01 | The production read-only inspection has not been run. The schema, function bodies, grants, RLS, storage policies and the 4 recorded versions are unconfirmed since 8 December. This session's Supabase connector cannot reach DTM production. | **B** (AE) | Engineer, or the owner through their connector | `compare-inspection` against `expected/baseline.tsv` shows only q01 and platform noise, and the probe is clean (`06` G0) |
+| B-01 | G0 ran on 9 December and found material drift (`reconciliation/README.md` §1). Read-only package 2 (`reconciliation/inspection-2.sql`) has not been run yet. | **B** (AE) | Owner, through the ChatGPT Supabase connection | Package 2 results are captured, PROVISIONAL values in `20261206090000` and the fixture are replaced, and `rehearse-reconciliation.sh` passes again |
 | B-02 | Supabase backup position unknown: newest completed backup, and whether PITR is on. | **B** (AE) | Owner | Recorded in the deployment record. A completed backup exists from the last 24 h. |
 | B-03 | No pre-migration logical backup yet | **B** (AC) | Engineer | Dumps taken immediately before G1 and verified non-empty |
 | B-04 | Where the pre-migration dump (real patient data) is kept | **B** (AO) | Owner | An encrypted, practice-controlled location is approved |
@@ -33,6 +33,12 @@ whatever else it is waiting on.
 | B-18 | DOB backfill apply | AO | Owner | Dry-run counts reviewed and approved |
 | B-19 | `anon` holds SELECT on `public.audit_maintenance_locks`. RLS is on with no policy, so it returns nothing. Pre-existing, low risk. | AO | Engineer | Revoked in a reviewed post-release migration |
 | B-20 | Supabase custom domain, if one is used, is missing from CSP `connect-src` | AE | Engineer | Confirmed that no custom domain is used, or CSP updated before G2 |
+| B-21 | Production never applied `20261016071633_restrict_direct_record_writes`. `authenticated` can INSERT and UPDATE `patients` and `patient_documents` directly, bypassing the RPC audit. | **B** | Engineer, with owner approval | Applied at G1 after R11 and R12 confirm there are no direct writers |
+| B-22 | `write_audit_entry` EXECUTE differs in production (probably `PUBLIC`) | **B** | Engineer | `20261206090200` removes it at G1; package 1 shows `PUBLIC` as `unknown (OID=0)` |
+| B-23 | Each of the 25 drifted functions is classified by R01. Any `not_in_repository` function has an owner decision. | **B** (AE) | Engineer and owner | `20261206090200` is regenerated if needed and its pre-check passes on the rehearsal |
+| B-24 | Out-of-band document optimisation and retention columns: confirm their exact definitions and what writes them (R03–R05) | **B** (AE) | Engineer | `20261206090000` matches production exactly |
+| B-25 | 4,942 historical dead-lettered audit outbox events | AE | Engineer | Separate investigation from R13. The events are kept and not replayed or deleted without approval. Does not block G1. |
+| B-26 | `patient-documents` bucket size limit differs from the repo | AO | Owner | Production value confirmed as intended (R10) |
 
 ## Verified in this qualification
 

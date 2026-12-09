@@ -1,5 +1,11 @@
 # Release qualification report: DTM, go-live Friday 11 December 2026
 
+> **Update, 9 December 2026 (after G0):** G0 found material production drift.
+> The 11 December GO path below no longer applies. See
+> `reconciliation/README.md` for the classification, the revised G1 sequence
+> and the current decision: G1 and G2 are NO-GO until read-only package 2
+> has been run and the rehearsal re-run.
+
 **Decision as of 9 December 2026: NO-GO for production.** **GO for staging and
 for the read-only production inspection.**
 

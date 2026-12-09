@@ -1,0 +1,160 @@
+DTM reconciliation rehearsal 2026-12-09T05:28:08Z on 6a635a5
+
+== 05:28:08 1. What production has: every migration up to 0063 plus protected_record_operations (no restrict_direct_record_writes)
+67 versions applied
+
+== 05:28:23 2. Production-volume synthetic data, then production's shape (G0 differences)
+patients	1790
+documents	597
+documents with source deleted	66
+outbox dead-lettered	4942
+reservations	2
+
+== 05:28:23 3. Production's history: only the four recorded versions, with the statements they applied
+20260629072505 patient_documents_archived_storage_cleanup; 20261018054719 protected_record_operations; 20261018054722 access_integration_audit_actions; 20261018054726 access_referral_inbox
+
+== 05:28:24 4. G0 inspection (package 1) on the production shape, compared with the repository baseline
+   info q00_session  (1)
+   DIFF q01_migration_history  (68)
+   same q02_extensions
+   DIFF q03_tables  (3)
+   DIFF q04_columns  (16)
+   DIFF q05_constraints  (6)
+   DIFF q06_indexes  (1)
+   DIFF q07_policies  (5)
+   DIFF q08_table_privileges  (2)
+   DIFF q09_functions  (3)
+   same q10_triggers
+   same q11_types
+   same q12_views_sequences
+   same q13_roles
+   DIFF q14_storage  (1)
+   info q15_counts  (2)
+   same q16_cron_vault
+   DIFF q17_exposure  (1)
+   schema differences: 106
+
+== 05:28:24 5. Package 2 on the production shape
+r00_session r01_function_classification r02_function_source r03_patient_documents_structure r04_document_column_usage r05_document_column_values r06_policies r07_grants r08_file_number_reservations r09_minor_guardrails r10_settings_and_bucket r11_write_paths r12_direct_write_evidence r13_audit_outbox r14_migration_history 
+   R01 same_body_as_baseline (23): write_audit_entry [execute]
+   R01 formatting_only (1): set_updated_at [config]
+   R01 older_repo_version (1): try_acquire_maintenance_lock
+   R02 function sources returned: 0
+   R11 write paths: finalize_document_upload(invoker), hard_delete_patient_data, lease_patient_document_for_compression(invoker), mutate_patient_document(invoker), onboard_patient, reassign_patient_hospital, rollback_patient_document_compression(invoker), set_patient_archive_state(invoker), swap_patient_document_to_compressed(invoker), update_patient_bundle
+   R13 state dead_lettered: 4942
+   R14 20260629072505	patient_documents_archived_storage_cleanup	SAME	0056_patient_documents_archived_storage_cleanup.sql
+   R14 20261018054719	protected_record_operations	SAME	20261016071255_protected_record_operations.sql
+   R14 20261018054722	access_integration_audit_actions	SAME	0062_access_integration_audit_actions.sql
+   R14 20261018054726	access_referral_inbox	SAME	0063_access_referral_inbox.sql
+
+== 05:28:24 6. Stop tests: the reconciliation migrations refuse what they do not recognise, and change nothing
+   function reconciliation stopped, nothing changed: release_maintenance_lock(text): code not from the repository; capture it before reconciling
+   functions unchanged after the stop
+   production drift reconciliation stopped, nothing changed: constraint patient_documents_source_file_size_chk is CHECK (((source_file_size IS NULL) OR (source_file_size >= 0))); captured CHECK (((source
+source columns still present	7
+
+== 05:28:25 7. Backup before any change
+
+== 05:28:26 8. Preservation fingerprints before
+patients	1790	00821b1f2c007447467af4535402bf2e
+documents (incl. production-only columns)	597	8b40f2be0e793a2cef14a75109526efb
+audit_logs	71	a386e9d186560e2dcbe241ea5dae061e
+audit outbox	4942	72fba10627c58aa8f94032fc65e25cb9
+audit outbox dead-lettered unprocessed	4942	
+file_number_reservations	2	3d2cb58d1c9772141d6c287ac65a4b51
+consent_records	0	
+clinical_notes	358	92c688728d0c553a2daac0bf2955fdd3
+patient_referrals	596	a3b86ea66b85a38084eed48deea5693d
+
+== 05:28:26 9. History repair: record the repository versions production already has (metadata only)
+   marking 63 versions applied; production's four recorded rows are kept
+67 rows; recorded rows kept: 4
+
+== 05:28:27 10. Dry run: exactly the security correction, the two reconciliation migrations and the six release migrations
+   Would push these migrations:
+    • 20261016071633_restrict_direct_record_writes.sql
+    • 20261206090000_reconcile_production_drift.sql
+    • 20261206090200_reconcile_drifted_functions.sql
+    • 20261207090000_booking_audit_actions.sql
+    • 20261207090100_practice_booking.sql
+    • 20261208090000_comms_referrals_audit_actions.sql
+    • 20261208090100_patient_communications.sql
+    • 20261208090200_booking_hardening.sql
+    • 20261208090300_native_referrals.sql
+
+== 05:28:28 11. Apply (one push, in version order)
+   Applying migration 20261016071633_restrict_direct_record_writes.sql...
+   Applying migration 20261206090000_reconcile_production_drift.sql...
+   Applying migration 20261206090200_reconcile_drifted_functions.sql...
+   Applying migration 20261207090000_booking_audit_actions.sql...
+   Applying migration 20261207090100_practice_booking.sql...
+   Applying migration 20261208090000_comms_referrals_audit_actions.sql...
+   Applying migration 20261208090100_patient_communications.sql...
+   Applying migration 20261208090200_booking_hardening.sql...
+   Applying migration 20261208090300_native_referrals.sql...
+   {"upToDate":false,"dryRun":false,"migrations":["20261016071633_restrict_direct_record_writes.sql","20261206090000_reconcile_production_drift.sql","20261206090200_reconcile_drifted_functions.sql","20261207090000_booking_audit_actions.sql","20261207090100_practice_booking.sql","20261208090000_comms_referrals_audit_actions.sql","20261208090100_patient_communications.sql","20261208090200_booking_hardening.sql","20261208090300_native_referrals.sql"],"seeds":[],"roles":[],"message":"Finished supabase db push.","target":{"kind":"local","host":"127.0.0.1","port":54322}}
+
+== 05:28:30 12. Post-deploy SQL
+   applied
+
+== 05:28:30 13. Preservation and security checks
+patients	1790	00821b1f2c007447467af4535402bf2e
+documents (incl. production-only columns)	597	8b40f2be0e793a2cef14a75109526efb
+audit_logs	71	a386e9d186560e2dcbe241ea5dae061e
+audit outbox	4942	72fba10627c58aa8f94032fc65e25cb9
+audit outbox dead-lettered unprocessed	4942	
+file_number_reservations	2	3d2cb58d1c9772141d6c287ac65a4b51
+consent_records	0	
+clinical_notes	358	92c688728d0c553a2daac0bf2955fdd3
+patient_referrals	596	a3b86ea66b85a38084eed48deea5693d
+   every fingerprint identical: no patient, document, audit, outbox or reservation row changed
+authenticated privileges on patient_documents	SELECT
+authenticated privileges on patients	SELECT
+clinical write policies left	0
+roles policies	roles_read_authenticated
+write_audit_entry granted to PUBLIC	0
+set_updated_at search_path (production stricter, kept)	search_path=""
+try_acquire_maintenance_lock at baseline code	true
+reservation seq > 0 validated	true
+identity guardrail validated	true
+sms_enabled	0
+birthday_enabled	0
+referrals backfilled from ACCESS	140
+doctors without MFA	0
+history rows	76
+
+== 05:28:32 14. pgTAP on the reconciled, data-bearing database
+Files=8, Tests=324,  2 wallclock secs ( 0.05 usr  0.02 sys +  0.07 cusr  0.02 csys =  0.16 CPU)
+Result: PASS
+
+== 05:28:35 15. Restore the backup into a separate database: identical to the pre-change state
+NOTICE:  database "reconcile_restore" does not exist, skipping
+   restored schema identical to the pre-change schema
+
+== 05:28:36 16. Clean build of this branch, full pgTAP, and the difference from the reconciled production shape
+   info q00_session  (1)
+   same q01_migration_history
+   same q02_extensions
+   DIFF q03_tables  (2)
+   DIFF q04_columns  (5)
+   same q05_constraints
+   same q06_indexes
+   same q07_policies
+   same q08_table_privileges
+   DIFF q09_functions  (1)
+   same q10_triggers
+   same q11_types
+   same q12_views_sequences
+   same q13_roles
+   DIFF q14_storage  (1)
+   info q15_counts  (12)
+   same q16_cron_vault
+   same q17_exposure
+   schema differences: 9
+Files=10, Tests=375,  1 wallclock secs ( 0.05 usr  0.01 sys +  0.11 cusr  0.02 csys =  0.19 CPU)
+Result: PASS
+
+== 05:29:10 17. Expected outputs for production
+   written to docs/release/reconciliation/expected/
+
+Rehearsal complete.

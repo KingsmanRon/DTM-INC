@@ -1,0 +1,13 @@
+Target: local stack (127.0.0.1:54322)
+DRY RUN: migrations will *not* be pushed to the database.
+Would push these migrations:
+ • 20261016071633_restrict_direct_record_writes.sql
+ • 20261206090000_reconcile_production_drift.sql
+ • 20261206090200_reconcile_drifted_functions.sql
+ • 20261207090000_booking_audit_actions.sql
+ • 20261207090100_practice_booking.sql
+ • 20261208090000_comms_referrals_audit_actions.sql
+ • 20261208090100_patient_communications.sql
+ • 20261208090200_booking_hardening.sql
+ • 20261208090300_native_referrals.sql
+{"upToDate":false,"dryRun":true,"migrations":["20261016071633_restrict_direct_record_writes.sql","20261206090000_reconcile_production_drift.sql","20261206090200_reconcile_drifted_functions.sql","20261207090000_booking_audit_actions.sql","20261207090100_practice_booking.sql","20261208090000_comms_referrals_audit_actions.sql","20261208090100_patient_communications.sql","20261208090200_booking_hardening.sql","20261208090300_native_referrals.sql"],"seeds":[],"roles":[],"message":"Finished supabase db push.","target":{"kind":"local","host":"127.0.0.1","port":54322}}

@@ -1,0 +1,197 @@
+info q00_session  (1)
+     ~ changed  session :: ran_at
+         expected "2026-12-09 01:42:06.618842+00"
+         actual   "2026-12-09 05:28:24.30582+00"
+DIFF q01_migration_history  (68)
+     - missing  0001
+     - missing  0002
+     - missing  0003
+     - missing  0004
+     - missing  0005
+     - missing  0006
+     - missing  0007
+     - missing  0008
+     - missing  0009
+     - missing  0010
+     - missing  0011
+     - missing  0012
+     - missing  0013
+     - missing  0014
+     - missing  0015
+     - missing  0016
+     - missing  0017
+     - missing  0018
+     - missing  0019
+     - missing  0020
+     - missing  0021
+     - missing  0022
+     - missing  0023
+     - missing  0024
+     - missing  0025
+     - missing  0026
+     - missing  0027
+     - missing  0028
+     - missing  0029
+     - missing  0030
+     - missing  0031
+     - missing  0032
+     - missing  0033
+     - missing  0034
+     - missing  0035
+     - missing  0036
+     - missing  0037
+     - missing  0038
+     - missing  0040
+     - missing  0041
+     - missing  0042
+     - missing  0043
+     - missing  0044
+     - missing  0045
+     - missing  0046
+     - missing  0047
+     - missing  0048
+     - missing  0049
+     - missing  0050
+     - missing  0051
+     - missing  0052
+     - missing  0053
+     - missing  0054
+     - missing  0055
+     - missing  0056
+     - missing  0057
+     - missing  0058
+     - missing  0059
+     - missing  0060
+     - missing  0061
+     - missing  0062
+     - missing  0063
+     - missing  20261016071255
+     - missing  20261016071633
+     + extra    20260629072505
+     + extra    20261018054719
+     + extra    20261018054722
+     + extra    20261018054726
+same q02_extensions
+DIFF q03_tables  (3)
+     ~ changed  public.file_number_reservations :: rls_forced
+         expected false
+         actual   true
+     ~ changed  public.file_number_reservations :: columns_md5
+         expected "b1c98d3f22f543d0eb3500fcc1fc6c94"
+         actual   "f047b68276d85d307f1735a71ce76930"
+     ~ changed  public.patient_documents :: columns
+         expected 25
+         actual   34
+     ~ changed  public.patient_documents :: columns_md5
+         expected "b1825c6ca128bbb423a4fdac75bccae0"
+         actual   "b06d6eab1a02a650ef8f655755bef6be"
+     ~ changed  public.practice_settings :: columns_md5
+         expected "6759016bb5752e88423fb71c4b4a6b4b"
+         actual   "2a6f5ee4d0f0bd3c9e868db16b87a7a2"
+DIFF q04_columns  (16)
+     + extra    patient_documents.upload_optimisation_status
+     + extra    patient_documents.upload_optimisation_version
+     + extra    patient_documents.source_mime_type
+     + extra    patient_documents.source_file_size
+     + extra    patient_documents.source_retention_status
+     + extra    patient_documents.source_object_checked_at
+     + extra    patient_documents.source_deleted_at
+     + extra    patient_documents.source_deleted_by
+     + extra    patient_documents.source_delete_reason
+     ~ changed  file_number_reservations.seq :: type
+         expected "bigint"
+         actual   "integer"
+     ~ changed  file_number_reservations.reason :: not_null
+         expected false
+         actual   true
+     ~ changed  file_number_reservations.reason :: position
+         expected 4
+         actual   7
+     ~ changed  file_number_reservations.consumed_at :: position
+         expected 5
+         actual   4
+     ~ changed  file_number_reservations.consumed_by :: position
+         expected 6
+         actual   5
+     ~ changed  file_number_reservations.created_at :: position
+         expected 7
+         actual   6
+     ~ changed  patient_documents.compression_status :: default
+         expected "'pending'::text"
+         actual   null
+     ~ changed  patient_documents.compression_status :: not_null
+         expected true
+         actual   false
+     ~ changed  practice_settings.doctor_qualifications :: default
+         expected "'MBBCh, BSc (Lab Med) (WITS), FCS (SA), MMed (SMU)'::text"
+         actual   "'synthetic production default'::text"
+DIFF q05_constraints  (6)
+     - missing  file_number_reservations.file_number_reservations_seq_positive
+     + extra    patient_documents.patient_documents_deleted_source_audit_chk
+     + extra    patient_documents.patient_documents_source_file_size_chk
+     + extra    patient_documents.patient_documents_source_retention_status_chk
+     + extra    patient_documents.patient_documents_upload_optimisation_status_chk
+     ~ changed  patients.patients_identity_minor_guardrails :: validated
+         expected false
+         actual   true
+     ~ changed  patients.patients_identity_minor_guardrails :: definition
+         expected "CHECK ((((is_minor IS FALSE) AND (id_type IS NOT NULL) AND ((id_type)::text = ANY (ARRAY['sa_id'::text, 'passport'::text])) AND (COALESCE(btrim(id_number), ''::text) <> ''::text) AND (((id_type)::text <> 'passport'::text) OR (COALESCE(btrim(id_country), ''::text) <> ''::text))) OR ((is_minor IS TRUE) AND (id_type IS NOT NULL) AND (((id_type)::text = 'none_minor'::text) OR (((id_type)::text = ANY (ARRAY['sa_id'::text, 'passport'::text])) AND (COALESCE(btrim(id_number), ''::text) <> ''::text) AND (((id_type)::text <> 'passport'::text) OR (COALESCE(btrim(id_country), ''::text) <> ''::text))))))) NOT VALID"
+         actual   "CHECK ((((is_minor IS FALSE) AND (id_type IS NOT NULL) AND ((id_type)::text = ANY (ARRAY['sa_id'::text, 'passport'::text])) AND (COALESCE(btrim(id_number), ''::text) <> ''::text) AND (((id_type)::text <> 'passport'::text) OR (COALESCE(btrim(id_country), ''::text) <> ''::text))) OR ((is_minor IS TRUE) AND (id_type IS NOT NULL) AND (((id_type)::text = 'none_minor'::text) OR (((id_type)::text = ANY (ARRAY['sa_id'::text, 'passport'::text])) AND (COALESCE(btrim(id_number), ''::text) <> ''::text) AND (((id_type)::text <> 'passport'::text) OR (COALESCE(btrim(id_country), ''::text) <> ''::text)))))))"
+DIFF q06_indexes  (1)
+     ~ changed  public.patient_documents_compression_pending_idx :: definition
+         expected "CREATE INDEX patient_documents_compression_pending_idx ON public.patient_documents USING btree (uploaded_at) WHERE (compression_status = ANY (ARRAY['pending'::text, 'failed'::text, 'in_progress'::text, 'uploaded'::text, 'verified'::text]))"
+         actual   "CREATE INDEX patient_documents_compression_pending_idx ON public.patient_documents USING btree (uploaded_at) WHERE ((compression_status IS NULL) OR (compression_status = ANY (ARRAY['pending'::text, 'failed'::text, 'in_progress'::text, 'uploaded'::text, 'verified'::text])))"
+DIFF q07_policies  (5)
+     + extra    public.patient_documents.patient_documents_clinical_insert
+     + extra    public.patient_documents.patient_documents_clinical_update
+     + extra    public.patients.patients_clinical_update
+     + extra    public.patients.patients_clinical_write
+     + extra    public.roles.roles_select_authenticated
+DIFF q08_table_privileges  (2)
+     ~ changed  public.patient_documents authenticated :: privileges
+         expected "SELECT"
+         actual   "INSERT,SELECT,UPDATE"
+     ~ changed  public.patients authenticated :: privileges
+         expected "SELECT"
+         actual   "INSERT,SELECT,UPDATE"
+DIFF q09_functions  (3)
+     ~ changed  set_updated_at() :: config
+         expected null
+         actual   ["search_path=\"\""]
+     ~ changed  set_updated_at() :: body_md5
+         expected "7eb7a124693fea28124edfd2e7860d87"
+         actual   "1c62c50a8ef4c897c7dcd52d2510e2e0"
+     ~ changed  set_updated_at() :: definition_md5
+         expected "c255ed84a8d9fe37ddfed5c1bb2e890b"
+         actual   "b79009838f3e87eca8f928349c5e96fe"
+     ~ changed  try_acquire_maintenance_lock(p_name text, p_ttl_seconds integer) :: body_md5
+         expected "68e7bf2f1058cb07abfc77a1a0162c6b"
+         actual   "746e7a00e3411fa17eedb2301c8546e4"
+     ~ changed  try_acquire_maintenance_lock(p_name text, p_ttl_seconds integer) :: definition_md5
+         expected "3645e2b2de9a3a1bc11e5c950e40a635"
+         actual   "19ec80bf9ed2e121dbe4d78d7d6ba649"
+     ~ changed  write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone) :: execute
+         expected "audit_writer,authenticated,service_role"
+         actual   "audit_writer,authenticated,service_role,unknown (OID=0)"
+same q10_triggers
+same q11_types
+same q12_views_sequences
+same q13_roles
+DIFF q14_storage  (1)
+     ~ changed  bucket patient-documents :: file_size_limit
+         expected 10485760
+         actual   52428800
+info q15_counts  (2)
+     ~ changed  audit_logs :: v
+         expected {"total":71,"newest":"2026-12-09 01:42:06.530809+00"}
+         actual   {"total":71,"newest":"2026-12-09 05:28:23.319828+00"}
+     ~ changed  audit_log_outbox :: v
+         expected {"unprocessed":0,"dead_lettered":0}
+         actual   {"unprocessed":0,"dead_lettered":4942}
+same q16_cron_vault
+DIFF q17_exposure  (1)
+     ~ changed  anon EXECUTE (public application functions) :: v
+         expected []
+         actual   ["write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone)"]
+
+schema differences: 106

@@ -1,0 +1,15 @@
+-- Ledger entry for production migration history version 20261018054726 ("access_referral_inbox").
+--
+-- Production records this version because "0063_access_referral_inbox.sql" was applied there through
+-- the Supabase migration tool under a new timestamp; every other baseline
+-- migration was pasted into the SQL editor and is not recorded. Keeping a
+-- file with this exact version lets `supabase db push` see production's
+-- recorded history as known, so the four rows are preserved rather than
+-- repaired away.
+--
+-- The schema change itself lives in 0063_access_referral_inbox.sql, which runs earlier in every fresh
+-- build. This file intentionally changes nothing.
+--
+-- Equivalence: docs/release/reconciliation/README.md, R14 and
+-- scripts/reconciliation/compare-recorded-migrations.mjs.
+select 1;

@@ -1,0 +1,26 @@
+info q00_session  (1)
+     ~ changed  session :: ran_at
+         expected "2026-12-09 05:28:25.99351+00"
+         actual   "2026-12-09 05:28:36.627+00"
+     ~ changed  session :: database
+         expected "postgres"
+         actual   "reconcile_restore"
+same q01_migration_history
+same q02_extensions
+same q03_tables
+same q04_columns
+same q05_constraints
+same q06_indexes
+same q07_policies
+same q08_table_privileges
+same q09_functions
+same q10_triggers
+same q11_types
+same q12_views_sequences
+same q13_roles
+same q14_storage
+info q15_counts
+same q16_cron_vault
+same q17_exposure
+
+schema differences: 0
