@@ -57,7 +57,7 @@ describe("buildRecipients", () => {
     expect(emoji.eligible[0]!.segments).toBe(1);
   });
 
-  it("a minor's file carries the guardian's number: siblings share one message", () => {
+  it("patients who share one number (siblings on a parent's phone) get one message", () => {
     const r = buildRecipients(
       [row("082 555 0009", { patientId: "child-1" }), row("082 555 0009", { patientId: "child-2" })],
       "The rooms are closed.",
