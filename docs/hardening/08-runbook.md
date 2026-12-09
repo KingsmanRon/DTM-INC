@@ -8,9 +8,11 @@ production.
 
 | Step | What | Reversible? |
 | --- | --- | --- |
-| 0 | Read-only baseline (§2) | n/a |
-| 1 | Back up the database (Supabase PITR or a manual dump) | n/a |
-| 2 | Apply migrations in order (§3) | Additive. See §8 |
+| 0 | Read-only baseline (§2) and migration probe (`11-schema-reconciliation.md` Phase 1) | n/a |
+| 1 | Back up the database (Supabase PITR and dumps, Phase 0) | n/a |
+| 1a | Prove the baseline, rehearse on a restored copy, repair the migration history (Phases 2 to 4) | `migration repair --status reverted` |
+| 1b | Install and qualify `pg_cron` and `pg_net` (Phase 5) | Drop the extensions |
+| 2 | Apply the six pending migrations (§3, Phase 6) | Additive. See §8 |
 | 3 | Set environment variables (§6) and deploy the app | Redeploy the previous build |
 | 4 | Smoke test with SMS off (§7) | n/a |
 | 5 | Run `supabase/post-deploy/20261208090400_withdraw_access_reception_actions.sql` | Yes (§8) |
@@ -44,10 +46,13 @@ select count(*) filter (where date_of_birth is null) as no_dob, count(*) as tota
 
 ## 3. Migrations
 
-Apply with `supabase db push` (or the dashboard), in filename order. Pending on
-production as of this branch:
+**Do not run `supabase db push` until the migration history has been repaired.**
+Production records only 4 versions, so `db push` would try to replay about 66
+historical migrations. Follow `11-schema-reconciliation.md` Phases 0 to 5
+first. After the repair, `supabase db push --dry-run` must list exactly these
+pending migrations, in filename order:
 
-- `20261207090000_booking_audit_actions.sql` and `20261207090100_practice_booking.sql`: from the feature branch, if not already applied.
+- `20261207090000_booking_audit_actions.sql` and `20261207090100_practice_booking.sql`: the booking tables (production has no `appointments`).
 - `20261208090000_comms_referrals_audit_actions.sql`: enum values. It commits on its own before use.
 - `20261208090100_patient_communications.sql`
 - `20261208090200_booking_hardening.sql`
