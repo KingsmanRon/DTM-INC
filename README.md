@@ -161,6 +161,7 @@ Operational runbooks (restore drill, break-glass, breach-notification) belong in
 - CI release gate: `.github/workflows/release-gate.yml` runs `npm ci`, lint, typecheck, test, and build on PRs/pushes.
 - Go-live owner checklist: `docs/internal/go-live-owner-checklist.md` tracks required Engineering/Ops/Clinical sign-offs before DNS cutover.
 - ACCESS referral integration: `docs/integrations/access.md` covers the signed intake API, the reception inbox, key rotation and the go-live steps. It is off until configured.
+- Practice appointment booking + patient SMS/email: `docs/booking/README.md` covers the public `/book` pages (in-person appointments), reception's `/appointments` and `/messages` (bulk SMS via Zoom Connect), Resend email, and the go-live steps. Off until `BOOKING_ENABLED=true`.
 
 ---
 
@@ -171,10 +172,9 @@ Per §2 / §14 rule 10 / §15 decision #4, the following will not exist in v1 an
 - Medical aid claims capture / submission / remittance
 - Any integration with the third-party claims processor
 - Payment processing, billing, invoicing
-- Patient portal or self-service
-- Appointment scheduling
+- Patient portal or self-service (online booking collects only name, cellphone and optional email; no patient accounts)
 - ePrescribing, lab / theatre / imaging integrations
-- WhatsApp / SMS / email notifications to patients
+- WhatsApp notifications to patients
 - Multi-practice / multi-tenant flags (single doctor by design — §15 decision #1)
 
 ---

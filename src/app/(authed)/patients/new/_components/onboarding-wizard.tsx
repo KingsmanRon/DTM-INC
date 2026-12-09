@@ -187,14 +187,14 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 // "section_a.first_names: Required" -> "First names: Required"
-function humanizePath(path: Array<string | number>): string {
+function humanizePath(path: ReadonlyArray<PropertyKey>): string {
   const last = path[path.length - 1];
   if (last === undefined) return "";
   const label = String(last).replaceAll("_", " ");
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function zodIssues(result: { success: boolean; error?: { issues: Array<{ path: Array<string | number>; message: string }> } }): string[] {
+function zodIssues(result: { success: boolean; error?: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> } }): string[] {
   if (result.success || !result.error) return [];
   return result.error.issues.map((i) => {
     const label = humanizePath(i.path);
@@ -357,7 +357,7 @@ export function OnboardingWizard(props: {
     setStep(Math.max(0, step - 1));
   }
 
-  function stepForPath(path: Array<string | number>): number {
+  function stepForPath(path: ReadonlyArray<PropertyKey>): number {
     switch (path[0]) {
       case "section_a": return 0;
       case "section_b": return 1;

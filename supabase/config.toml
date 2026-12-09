@@ -7,3 +7,8 @@ project_id = "dtm-inc"
 # Dev seeds are NOT applied in the test database: the pgTAP suite creates its
 # own fixtures inside a rolled-back transaction.
 enabled = false
+
+# TOTP as in production (doctors and admins must use it). Local stack only.
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true

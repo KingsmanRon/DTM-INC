@@ -117,6 +117,8 @@ export const config = {
     "/patients/:path*",
     "/billing/:path*",
     "/referrals/:path*",
+    "/appointments/:path*",
+    "/messages/:path*",
     "/admin/:path*",
     "/mfa/:path*",
   ],

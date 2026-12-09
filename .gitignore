@@ -41,3 +41,7 @@ supabase/.temp
 
 # Business/sales material — never ships with the product repo
 docs/business/
+tools/
+
+# zod differential harness scratch (scripts/zod-differential)
+.zod-diff/

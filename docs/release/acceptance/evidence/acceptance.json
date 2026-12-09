@@ -1,0 +1,356 @@
+{
+  "ran_at": "2026-12-09T05:56:34.602Z",
+  "app": "http://localhost:3000",
+  "passed": 58,
+  "failed": 0,
+  "results": [
+    {
+      "area": "setup",
+      "check": "no ACCESS_INTEGRATION_* variable in the app environment",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "setup",
+      "check": "synthetic users get passwords; doctor and admin enrol TOTP",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "auth",
+      "check": "staff signs in with a password (MFA optional for staff)",
+      "result": "PASS",
+      "detail": "http://localhost:3000/dashboard"
+    },
+    {
+      "area": "auth/MFA",
+      "check": "doctor signs in and passes the TOTP challenge (AAL2)",
+      "result": "PASS",
+      "detail": "http://localhost:3000/dashboard"
+    },
+    {
+      "area": "auth/MFA",
+      "check": "admin signs in and passes the TOTP challenge",
+      "result": "PASS",
+      "detail": "http://localhost:3000/dashboard"
+    },
+    {
+      "area": "auth/MFA",
+      "check": "a wrong TOTP code is refused",
+      "result": "PASS",
+      "detail": "still on challenge; API with AAL1 session -> 403"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /dashboard",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /patients/new",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /referrals",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /referrals/invitations",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /messages",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /appointments",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "doctor opens /billing",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "staff opens /referrals",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "admin opens /admin/users",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "admin opens /admin/audit",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "pages",
+      "check": "admin opens /admin/settings",
+      "result": "PASS",
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "roles",
+      "check": "admin cannot search patients (no clinical access)",
+      "result": "PASS",
+      "detail": "HTTP 404 (role denials are 404 by design)"
+    },
+    {
+      "area": "roles",
+      "check": "staff cannot open admin user management",
+      "result": "PASS",
+      "detail": "HTTP 404"
+    },
+    {
+      "area": "roles",
+      "check": "anonymous caller cannot read patients",
+      "result": "PASS",
+      "detail": "HTTP 401"
+    },
+    {
+      "area": "search",
+      "check": "staff searches the 1,741 active files by hospital prefix",
+      "result": "PASS",
+      "detail": "5 results on page 1, more available"
+    },
+    {
+      "area": "registration",
+      "check": "staff registers a new adult patient (consent hash checked server-side)",
+      "result": "PASS",
+      "detail": "file NKA-2026-000001"
+    },
+    {
+      "area": "registration",
+      "check": "the patient file opens in the browser",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "clinical notes",
+      "check": "doctor writes a note; it is stored encrypted (Vault KEK) and read back",
+      "result": "PASS",
+      "detail": "ciphertext at rest, plaintext to the doctor"
+    },
+    {
+      "area": "clinical notes",
+      "check": "staff cannot read clinical notes",
+      "result": "PASS",
+      "detail": "HTTP 404"
+    },
+    {
+      "area": "documents",
+      "check": "upload through a signed Storage URL, finalize, download, hash matches",
+      "result": "PASS",
+      "detail": "sha256 identical"
+    },
+    {
+      "area": "documents",
+      "check": "objects are not publicly readable (no public URL, anon refused)",
+      "result": "PASS",
+      "detail": "public 400, anon 400"
+    },
+    {
+      "area": "documents",
+      "check": "a non-PDF disguised as a PDF is refused at finalize",
+      "result": "PASS",
+      "detail": "HTTP 415 invalid_file_content"
+    },
+    {
+      "area": "protected writes",
+      "check": "the Data API refuses direct document insert, rename and archive, and patient updates, for a signed-in user",
+      "result": "PASS",
+      "detail": "document insert 403/42501, document rename 403/42501, document archive 403/42501, patient update 403/42501"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff renames a document through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "stored as \"Renamed synthetic.pdf\", 1 audit event"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff edits the patient's demographics through the app (update_patient_bundle, audited)",
+      "result": "PASS",
+      "detail": "address updated, audited"
+    },
+    {
+      "area": "protected writes",
+      "check": "doctor archives and unarchives the patient through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "archived, then active again; 2 audit events"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff archives a document through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "archived, 1 audit event"
+    },
+    {
+      "area": "protected writes",
+      "check": "the audit events drain into the hash chain and the chain verifies",
+      "result": "PASS",
+      "detail": "5 mutation entries chained, 0 pending, chain verifies"
+    },
+    {
+      "area": "billing",
+      "check": "doctor opens billing and the export preview responds",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "audit",
+      "check": "admin reads the audit log; the chain verifies",
+      "result": "PASS",
+      "detail": "{\"ok\":true,\"mode\":\"incremental\",\"checked\":0,\"from_position\":93,\"checked_at\":\"2026-12-09T05:56:30.929Z\"}"
+    },
+    {
+      "area": "backup",
+      "check": "document backup job refuses to run without S3 configuration (no silent success)",
+      "result": "PASS",
+      "detail": "HTTP 503 backup_not_configured; 598 objects pending (includes referral documents)"
+    },
+    {
+      "area": "messages",
+      "check": "SMS is off by default and no provider is configured",
+      "result": "PASS",
+      "detail": "sms_enabled=false, birthday_enabled=false"
+    },
+    {
+      "area": "messages",
+      "check": "campaign preview resolves recipients in the database (active patients)",
+      "result": "PASS",
+      "detail": "{\"considered\":1742,\"recipients\":1742,\"excluded\":{\"invalid\":0,\"not_mobile\":0,\"unsupported_country\":0,\"no_sms_rate\":0,\"duplicate\":0,\"opted_out\":0,\"preference_off\":0,\"too_long\":0},\"segments\":1742,\"estimatedCredits\":1742,\"sample\":\"Synthetic acceptance no"
+    },
+    {
+      "area": "messages",
+      "check": "the recipient limit blocks a campaign larger than the configured maximum",
+      "result": "PASS",
+      "detail": "limit 1000: 422 too_many_recipients; restored to 5000"
+    },
+    {
+      "area": "messages",
+      "check": "a 1,742-recipient campaign is created from the database; approval is refused while no SMS provider is configured; nothing is queued",
+      "result": "PASS",
+      "detail": "1742 recipients, 1742 credits; approve 503 sms_not_configured; dispatches draft:1742"
+    },
+    {
+      "area": "messages",
+      "check": "a one-number campaign to a practice-owned number stays a draft and the tick sends nothing",
+      "result": "PASS",
+      "detail": "approve 503; dispatches draft:1; tick claimed 0, submitted 0"
+    },
+    {
+      "area": "messages",
+      "check": "staff cannot change messaging settings (doctor only)",
+      "result": "PASS",
+      "detail": "HTTP 404; still off"
+    },
+    {
+      "area": "closures",
+      "check": "a closure is recorded and its campaign audience resolves",
+      "result": "PASS",
+      "detail": "closure 2026-12-29; preview 200 {\"considered\":0,\"recipients\":0,\"excluded\":{\"invalid\":0,\"not_mobile\":0,\"unsupported_country\":0,\"no_sms_rate\":0,\"duplicate"
+    },
+    {
+      "area": "booking",
+      "check": "public availability, booking, lookup, reschedule and cancel (SMS off)",
+      "result": "PASS",
+      "detail": "booked AP-000001; smsQueued=false; rescheduled and cancelled"
+    },
+    {
+      "area": "booking",
+      "check": "the public booking page renders without signing in",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "reminders",
+      "check": "the tick queues reminders only when enabled, and sends nothing while SMS is off",
+      "result": "PASS",
+      "detail": "remindersQueued 0, submitted 0"
+    },
+    {
+      "area": "birthdays",
+      "check": "staff records birthday SMS consent on the patient's preferences",
+      "result": "PASS",
+      "detail": "saved and read back"
+    },
+    {
+      "area": "guardians",
+      "check": "a verified guardian is registered for a minor and then revoked",
+      "result": "PASS",
+      "detail": "registered, revoked, history kept"
+    },
+    {
+      "area": "guardians",
+      "check": "a guardian cannot be registered on an adult's file",
+      "result": "PASS",
+      "detail": "HTTP 422 not_a_minor"
+    },
+    {
+      "area": "referrals",
+      "check": "reception records a phoned-in referral",
+      "result": "PASS",
+      "detail": "RF-000141"
+    },
+    {
+      "area": "referrals",
+      "check": "staff attaches a referral document through Storage and it is downloadable",
+      "result": "PASS",
+      "detail": "document released, sha256 identical"
+    },
+    {
+      "area": "referrals",
+      "check": "accept, link to the patient file and book the referral (SMS unticked)",
+      "result": "PASS",
+      "detail": "AP-000002; referral appointment_booked/linked; sms skipped"
+    },
+    {
+      "area": "referrer link",
+      "check": "issue a link, the referrer submits with a document, staff sees it unchecked, releases it; the link is withdrawn",
+      "result": "PASS",
+      "detail": "document quarantined (opens as a download only); released; withdraw 200; token after withdrawal 404"
+    },
+    {
+      "area": "referrer link",
+      "check": "a guessed token is refused",
+      "result": "PASS",
+      "detail": "HTTP 404"
+    },
+    {
+      "area": "ACCESS",
+      "check": "ACCESS history is visible in /referrals and reception actions are withdrawn",
+      "result": "PASS",
+      "detail": "page shows ACCESS: true; legacy decline -> 404"
+    },
+    {
+      "area": "ACCESS",
+      "check": "the ACCESS integration endpoint is inert with its variables unset",
+      "result": "PASS",
+      "detail": "HTTP 503"
+    },
+    {
+      "area": "integrity",
+      "check": "record counts only grew; audit chain still verifies",
+      "result": "PASS",
+      "detail": "1791 patients, 98 audit rows, 142 referrals"
+    }
+  ]
+}

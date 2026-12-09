@@ -4,6 +4,7 @@
 // ACCESS keeps the referral documents, and v1 transfers none.
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { offsetDateTime } from "@/lib/validation/datetime";
 
 export const DELIVERY_SCHEMA_VERSION = "access-referral-delivery.v1";
 export const RECEIPT_SCHEMA_VERSION = "access-referral-receipt.v1";
@@ -38,8 +39,8 @@ const name = z.string().trim().min(1).max(200).regex(NO_CONTROL);
 export const DeliveryReferral = z
   .object({
     case_reference: z.string().regex(/^REF-[0-9A-F]{8}$/),
-    referral_id: z.string().uuid(),
-    received_at: z.string().datetime({ offset: true }),
+    referral_id: z.guid(),
+    received_at: offsetDateTime(),
     patient: z
       .object({
         given_name: name,
@@ -70,9 +71,9 @@ export const DeliveryReferral = z
 export const DeliveryRequest = z
   .object({
     schema_version: z.literal(DELIVERY_SCHEMA_VERSION),
-    execution_id: z.string().uuid(),
-    correlation_id: z.string().uuid(),
-    access_tenant_id: z.string().uuid(),
+    execution_id: z.guid(),
+    correlation_id: z.guid(),
+    access_tenant_id: z.guid(),
     data_mode: z.enum(["SYNTHETIC", "REAL"]),
     referral: DeliveryReferral,
   })

@@ -29,7 +29,16 @@ export type AuditAction =
   | "consent_capture" | "access_denied"
   | "billing_export_generate" | "billing_export_item_update" | "billing_export_mark_returned"
   | "access_referral_received" | "access_referral_view" | "access_referral_accepted"
-  | "access_referral_declined" | "access_integration_denied";
+  | "access_referral_declined" | "access_integration_denied"
+  | "appointment_booked" | "appointment_cancelled" | "practice_closure_change"
+  | "sms_broadcast_sent"
+  | "sms_campaign_created" | "sms_campaign_approved" | "sms_campaign_cancelled" | "sms_dispatch_resolved"
+  | "messaging_settings_update" | "communication_preferences_update" | "patient_date_of_birth_set"
+  | "patient_sms_guardian_set" | "patient_sms_guardian_revoked"
+  | "appointment_rescheduled"
+  | "referral_created" | "referral_view" | "referral_status_change" | "referral_patient_linked"
+  | "referral_document_upload" | "referral_document_view" | "referral_document_release"
+  | "referrer_invitation_issued" | "referrer_invitation_revoked";
 
 export type AuditInput = {
   actorUserId: string | null;

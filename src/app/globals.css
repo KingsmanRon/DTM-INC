@@ -70,3 +70,99 @@ body > * {
 .file-number {
   @apply font-mono text-accent-teal;
 }
+
+/* ---------------------------------------------------------------------------
+   Interaction craft (premium / Apple guidance), shared by every page.
+   Feedback on press, not on release; no motion for people who ask for none.
+   ------------------------------------------------------------------------- */
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.press {
+  transition: transform 100ms ease-out, opacity 150ms ease, border-color 150ms ease, background-color 150ms ease;
+}
+.btn-primary:active:not(:disabled),
+.btn-secondary:active:not(:disabled),
+.btn-danger:active:not(:disabled),
+.press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn-secondary:disabled {
+  @apply opacity-40 cursor-not-allowed hover:border-border-subtle;
+}
+
+/* Large headings read too loose at the default tracking. */
+.heading-tight {
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+/* Translucent header: content scrolls underneath instead of beside it. */
+.glass-header {
+  background: rgba(14, 22, 38, 0.72);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Radio / checkbox rows drawn as selectable cards. The native input stays in
+   the DOM (keyboard + screen readers); the card mirrors its state. */
+.choice {
+  @apply relative flex cursor-pointer items-center gap-3 rounded-lg border border-border-subtle bg-bg-primary px-4 py-3 text-sm;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 100ms ease-out;
+}
+.choice:hover {
+  @apply border-text-secondary/40;
+}
+.choice:active {
+  transform: scale(0.98);
+}
+.choice:has(input:checked) {
+  @apply border-accent-dtm-green bg-accent-dtm-green/10;
+}
+.choice:has(input:focus-visible) {
+  outline: 2px solid #00D4B8;
+  outline-offset: 2px;
+}
+.choice input[type="radio"],
+.choice input[type="checkbox"],
+input.check {
+  accent-color: #2E7D32;
+  width: 1.05rem;
+  height: 1.05rem;
+  flex-shrink: 0;
+}
+
+/* Fade the edge of a scrolling list so it is obvious there is more. */
+@media (min-width: 768px) {
+  .scroll-fade {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+  }
+}
+
+/* Step changes arrive with a short, critically damped rise. */
+@keyframes enter-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.enter {
+  animation: enter-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-primary, .btn-secondary, .btn-danger, .press, .choice { transition: opacity 150ms ease, border-color 150ms ease; }
+  .btn-primary:active:not(:disabled),
+  .btn-secondary:active:not(:disabled),
+  .btn-danger:active:not(:disabled),
+  .press:active:not(:disabled),
+  .choice:active { transform: none; }
+  @keyframes enter-rise { from { opacity: 0; } to { opacity: 1; } }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-header { background: #0E1626; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .glass-header { background: #0E1626; border-bottom-color: #94A3B8; }
+  .choice { border-color: #94A3B8; }
+}

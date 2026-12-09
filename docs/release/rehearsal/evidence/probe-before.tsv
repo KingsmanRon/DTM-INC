@@ -1,0 +1,70 @@
+0001	f	present	52	52		0
+0002	f	present	14	14		0
+0003	f	present	1	1		0
+0004	f	present	2	2		0
+0005	f	present	2	2		0
+0006	f	present	1	1		0
+0007	f	present	1	1		0
+0008	f	present	1	1		0
+0009	f	no_objects	0	0		0
+0010	f	present	3	3		0
+0011	f	no_objects	0	0		0
+0012	f	no_objects	0	0		0
+0013	f	present	1	1		0
+0014	f	no_objects	0	0		0
+0015	f	present	1	1		0
+0016	f	no_objects	0	0		0
+0017	f	present	2	2		0
+0018	f	no_objects	0	0		0
+0019	f	no_objects	0	0		0
+0020	f	present	1	1		0
+0021	f	present	2	2		0
+0022	f	present	1	1		0
+0023	f	present	4	4		0
+0024	f	no_objects	0	0		1
+0025	f	no_objects	0	0		1
+0026	f	no_objects	0	0		0
+0027	f	present	3	3		0
+0028	f	present	2	2		0
+0029	f	no_objects	0	0		0
+0030	f	no_objects	0	0		0
+0031	f	present	1	1		0
+0032	f	no_objects	0	0		2
+0033	f	no_objects	0	0		1
+0034	f	present	7	7		1
+0035	f	present	3	3		0
+0036	f	present	7	7		0
+0037	f	no_objects	0	0		0
+0038	f	present	1	1		0
+0040	f	no_objects	0	0		1
+0041	f	present	1	1		1
+0042	f	present	1	1		0
+0043	f	present	2	2		0
+0044	f	present	2	2		0
+0045	f	no_objects	0	0		1
+0046	f	present	1	1		0
+0047	f	no_objects	0	0		0
+0048	f	present	4	4		1
+0049	f	present	1	1		0
+0050	f	no_objects	0	0		0
+0051	f	present	1	1		0
+0052	f	present	1	1		0
+0053	f	present	3	3		0
+0054	f	no_objects	0	0		0
+0055	f	present	15	15		0
+0056	f	present	3	3		0
+0057	f	no_objects	0	0		2
+0058	f	present	2	2		0
+0059	f	present	1	1		0
+0060	f	no_objects	0	0		0
+0061	f	no_objects	0	0		0
+0062	t	present	5	5		0
+0063	t	present	6	6		0
+20261016071255	t	present	5	5		3
+20261016071633	t	no_objects	0	0		0
+20261207090000	f	absent	4	0	enum_value audit_action.appointment_booked, enum_value audit_action.appointment_cancelled, enum_value audit_action.practice_closure_change, enum_value audit_action.sms_broadcast_sent	0
+20261207090100	f	absent	24	0	function add_practice_closure, function book_appointment, function booking_busy_intervals, function cancel_appointment, function cancel_appointment_by_token, function record_sms_broadcast, function remove_practice_closure, function set_appointment_confirmation_status, index appointments.appointments_phone_idx, index appointments.appointments_starts_idx, index practice_closures.practice_closures_dates_idx, policy appointment_types.appointment_types_read, policy appointments.appointments_clinical_read, policy booking_locations.booking_locations_read, policy practice_closures.practice_closures_clinical_read, policy practice_hours.practice_hours_read, policy sms_broadcasts.sms_broadcasts_clinical_read, sequence appointment_reference_seq, table appointment_types, table appointments, table booking_locations, table practice_closures, table practice_hours, table sms_broadcasts	0
+20261208090000	f	absent	19	0	enum_value audit_action.appointment_rescheduled, enum_value audit_action.communication_preferences_update, enum_value audit_action.messaging_settings_update, enum_value audit_action.patient_date_of_birth_set, enum_value audit_action.patient_sms_guardian_revoked, enum_value audit_action.patient_sms_guardian_set, enum_value audit_action.referral_created, enum_value audit_action.referral_document_release, enum_value audit_action.referral_document_upload, enum_value audit_action.referral_document_view, enum_value audit_action.referral_patient_linked, enum_value audit_action.referral_status_change, enum_value audit_action.referral_view, enum_value audit_action.referrer_invitation_issued, enum_value audit_action.referrer_invitation_revoked, enum_value audit_action.sms_campaign_approved, enum_value audit_action.sms_campaign_cancelled, enum_value audit_action.sms_campaign_created, enum_value audit_action.sms_dispatch_resolved	0
+20261208090100	f	absent	49	0	column patients.date_of_birth, column patients.date_of_birth_set_at, column patients.date_of_birth_set_by, column patients.date_of_birth_source, function announcement_recipients, function app_role_of, function apply_sms_status, function approve_sms_campaign, function backfill_patient_dates_of_birth, function cancel_sms_campaign, function claim_sms_dispatches, function consume_rate_limit, function create_sms_campaign, function due_birthday_patients, function enqueue_sms_dispatch, function expire_sms_claims, function patient_is_minor, function prune_rate_limits, function record_sms_reconcile, function record_sms_results, function resolve_sms_dispatch, function revoke_patient_sms_guardian, function sa_id_birth_date, function set_patient_communication_preferences, function set_patient_date_of_birth, function set_patient_sms_guardian, function sms_campaign_allowance, function sms_dispatches_to_poll, function sms_dispatches_to_reconcile, function sms_spend_status, function touch_sms_dispatch, function update_messaging_settings, index patients.patients_birthday_idx, index sms_dispatches.sms_dispatches_appointment_idx, index sms_dispatches.sms_dispatches_campaign_idx, index sms_dispatches.sms_dispatches_check_idx, index sms_dispatches.sms_dispatches_claim_idx, index sms_dispatches.sms_dispatches_due_idx, index sms_dispatches.sms_dispatches_recipient_idx, index sms_dispatches.sms_dispatches_spend_idx, sequence sms_campaign_reference_seq, table api_rate_limits, table messaging_settings, table patient_communication_preferences, table patient_sms_guardians, table sms_campaigns, table sms_delivery_events, table sms_dispatches, table sms_opt_outs	0
+20261208090200	f	absent	16	0	column appointments.booked_by, column appointments.booked_via, column appointments.patient_id, column appointments.reschedule_count, column appointments.rescheduled_at, column appointments.rescheduled_by, function appointments_settle_queued_sms, function assert_bookable_slot, function due_appointment_reminders, function link_appointment_patient, function move_appointment, function reschedule_appointment, function reschedule_appointment_by_token, function staff_book_appointment, index appointments.appointments_patient_idx, trigger appointments.appointments_settle_queued_sms	1
+20261208090300	f	absent	41	0	column appointments.referral_id, function access_inbox_sync_referral, function appointments_sync_referral, function book_referral_appointment, function create_referral, function create_referral_upload_intent, function finalize_referral_document, function issue_referrer_invitation, function link_referral_patient, function mark_referral_awaiting_onboarding, function open_referral_document, function read_referrer_invitation, function record_referral_view, function referral_events_append_only, function referral_insert, function referral_patient_candidates, function referral_require_staff, function referral_suggest_patient, function referral_transition_allowed, function review_referral_document, function revoke_referrer_invitation, function submit_referral_via_invitation, function transition_referral, index referral_documents.referral_documents_referral_idx, index referral_events.referral_events_referral_idx, index referrals.referrals_identifier_idx, index referrals.referrals_patient_idx, index referrals.referrals_status_idx, policy referral_documents.referral_documents_clinical_read, policy referral_events.referral_events_clinical_read, policy referrals.referrals_clinical_read, policy referrer_invitations.referrer_invitations_clinical_read, sequence referral_reference_seq, table referral_documents, table referral_events, table referral_upload_intents, table referrals, table referrer_invitations, trigger access_referral_inbox.access_inbox_sync_referral, trigger appointments.appointments_sync_referral, trigger referral_events.referral_events_append_only	4

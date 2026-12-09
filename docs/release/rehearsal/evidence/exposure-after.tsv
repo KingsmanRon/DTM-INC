@@ -1,0 +1,3 @@
+anon EXECUTE on public application functions	0
+anon-readable public tables with an anon policy or without RLS	0
+public tables without RLS	0
