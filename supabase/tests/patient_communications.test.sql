@@ -202,7 +202,7 @@ select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
 select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 2, pg_temp.local_at(1, 9)) $$,
   '42501', null, 'staff cannot approve');
 select pg_temp.impersonate('11111111-1111-1111-1111-111111111111');
-select throws_ok($$ select public.approve_sms_campaign((select id from camp), repeat('0', 64), 2, 2, 2, null) $$,
+select throws_ok($$ select public.approve_sms_campaign((select id from camp), repeat('0', 64), 2, 2, 2, pg_temp.local_at(1, 9)) $$,
   'PT409', null, 'a different snapshot is refused');
 select throws_ok($$ select public.approve_sms_campaign((select id from camp), (select snapshot_sha256 from camp), 2, 2, 1, pg_temp.local_at(1, 9)) $$,
   'PT409', null, 'a different estimate is refused');
