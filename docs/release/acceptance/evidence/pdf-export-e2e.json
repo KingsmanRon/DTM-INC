@@ -1,0 +1,128 @@
+{
+  "app": "http://localhost:3000",
+  "ran_at": "2026-12-09T20:40:04.906Z",
+  "pass": 20,
+  "fail": 0,
+  "results": [
+    {
+      "area": "setup",
+      "check": "synthetic users get passwords; doctor enrols TOTP",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "setup",
+      "check": "synthetic documents uploaded to local Storage",
+      "result": "PASS",
+      "detail": "27 documents on patients 5eed0000 and 5eed0000"
+    },
+    {
+      "area": "functional",
+      "check": "single stored PDF downloads byte-for-byte with private/no-store headers",
+      "result": "PASS",
+      "detail": "sha256 identical; Cache-Control: private, no-store, no-cache, max-age=0, must-revalidate"
+    },
+    {
+      "area": "functional",
+      "check": "EXIF-6 phone JPEG → upright portrait PDF page with no EXIF/GPS",
+      "result": "PASS",
+      "detail": "595.28 x 841.89 pt, rendered to /tmp/claude-0/s/424979653226/scratchpad/e2e-ev/pdf-export-e2e-jpeg-page.png"
+    },
+    {
+      "area": "functional",
+      "check": "combined PDF + JPEG + PNG + WEBP in selected order, no metadata",
+      "result": "PASS",
+      "detail": "6 pages, 57717 bytes"
+    },
+    {
+      "area": "functional",
+      "check": "HEIC refused with 415 and a clear message",
+      "result": "PASS",
+      "detail": "heic_not_supported"
+    },
+    {
+      "area": "security",
+      "check": "another patient's document via this patient's route → 404, access_denied audited",
+      "result": "PASS",
+      "detail": "404; access_denied rows: chain 1, outbox 0"
+    },
+    {
+      "area": "security",
+      "check": "archived document → 404",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "security",
+      "check": "cross-site Origin → 403",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "security",
+      "check": "unauthenticated → 401",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "audit",
+      "check": "chain unavailable, outbox available → PDF released, event in the outbox",
+      "result": "PASS",
+      "detail": "outbox 28 → 29"
+    },
+    {
+      "area": "audit",
+      "check": "chain and outbox unavailable → 503 audit_unavailable, no PDF",
+      "result": "PASS",
+      "detail": "audit_unavailable"
+    },
+    {
+      "area": "limits",
+      "check": "rate-limit RPC unavailable → refused (fail closed)",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "limits",
+      "check": "staff: the 10th request in a 5-minute window succeeds, the 11th is 429",
+      "result": "PASS",
+      "detail": "0 already used in this window; then 10 × 200 and 429"
+    },
+    {
+      "area": "limits",
+      "check": "doctor: 3 concurrent pairs of 20-document exports → at most 100 documents released",
+      "result": "PASS",
+      "detail": "statuses 200,200,200,200,429,429; then 1 document → 429"
+    },
+    {
+      "area": "limits",
+      "check": "direct: 12 concurrent consumers of 20 against consume_rate_limit grant exactly 100",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "audit",
+      "check": "outbox drained into the chain by the cron route",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "audit",
+      "check": "one document_download row per released PDF, sha256 matching the response",
+      "result": "PASS",
+      "detail": "18 rows = 18 downloads"
+    },
+    {
+      "area": "audit",
+      "check": "audit chain verifies (scripts/verify-audit-chain.mjs)",
+      "result": "PASS",
+      "detail": "OK · verified 142 audit rows (full walk to position 142)"
+    },
+    {
+      "area": "storage",
+      "check": "no new Storage objects beyond the uploaded fixtures; sources byte-identical",
+      "result": "PASS",
+      "detail": "31 objects; 27 sources unchanged"
+    }
+  ]
+}
