@@ -48,4 +48,4 @@ concrete mitigation or a stated residual risk.
 ## Out of scope / accepted
 
 - Existing patient-document flow (unchanged; it shares the same storage pattern).
-- Dependency advisories present on the base branch (N7).
+- Dependency advisories (N7): cleared on this branch (`npm audit` reports 0). New advisories need the same targeted-upgrade process.
