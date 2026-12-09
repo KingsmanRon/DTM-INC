@@ -1,6 +1,6 @@
 # Qualification results
 
-Last full run on 2026-12-09 (dependency upgrade and final hardening), in an isolated container against a fresh local Supabase
+Last full run on 2026-12-09 (after consolidating PR #134 and adding the staff communication controls), in an isolated container against a fresh local Supabase
 Postgres 17 (`supabase db reset --local`). Every external call was mocked, and
 all data was synthetic. **No SMS was sent, and no production system was
 touched.**
@@ -9,16 +9,18 @@ touched.**
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Typecheck | `npx tsc --noEmit` | Pass |
+| Typecheck (application) | `npx tsc --noEmit` | Pass |
+| Typecheck (scripts) | `npm run typecheck:scripts` | Pass (failed before the consolidation: `sharp.WebpOptions`, TS2503) |
 | Lint | `npm run lint` | Pass: 0 errors, 7 warnings, all in files this change does not touch |
-| Unit tests | `npx vitest run` (vitest 5.1.2) | **35 files, 319 tests pass** (baseline: 28 files, 200 tests) |
-| Database tests, including authorisation (`authz`, `data_api_exposure`) | `supabase db reset --local && supabase test db` | **9 files, 335 tests pass** (baseline: 5 files, 138 tests) |
+| Unit tests | `npx vitest run` (vitest 5.1.2) | **37 files, 346 tests pass** (baseline: 28 files, 200 tests) |
+| Database tests, including authorisation (`authz`, `data_api_exposure`) | `supabase db reset --local && supabase test db` | **9 files, 342 tests pass** (baseline: 5 files, 138 tests) |
 | 1,700-recipient campaign stress test | `sms_campaign_stress.test.sql` | 24 of 24 pass (see below) |
 | Migration probe | `node scripts/migration-probe.mjs` on the migrated local DB | 53 `present`, 17 `no_objects`; dropped tables reported `partial` |
 | Migrations from scratch | `supabase db reset --local` | All migrations apply in order |
 | Post-deploy SQL | `psql -f supabase/post-deploy/20261208090400_…sql` on the local DB | Applies cleanly |
 | Canonical functions | `npm run check:functions` | Pass |
 | Production build | `next build` | Pass |
+| zod 3 → 4 differential | `node scripts/zod-differential/run.mjs` | 4,295 cases over 50 schemas: **0 unexpected** (see below) |
 | Dependency audit | `npm audit --omit=dev` and `npm audit` | **0 vulnerabilities** in both (previously 8 production advisories, N7) |
 | Browser check, `/refer` | Playwright/Chromium, API intercepted | Pass (see below) |
 
@@ -32,12 +34,43 @@ to its fixed range:
 | next, eslint-config-next | 15.5.18 | 15.5.29 | Critical and other Next.js advisories (fixed from 15.5.29) |
 | postcss (for next) | 8.4.31 bundled by next | 8.5.34 via `overrides` | next 15.5.29 still pins 8.4.31 |
 | sharp | 0.34.5 | 0.35.6 | Advisory; within next's accepted range |
-| zod | 3.23.8 | 4.6.7 | No patched 3.x exists. Code changes: `errorMap` → `error`, and zod 4 issue paths typed as `PropertyKey` |
+| zod | 3.23.8 | 4.6.7 | No patched 3.x exists. Code changes: `errorMap` → `error`, zod 4 issue paths typed as `PropertyKey`, `z.guid()` for legacy ids and a zod 3-compatible offset date-time (below) |
 | ws, nanoid, fflate, source-map-js, brace-expansion | — | in-range updates | Transitive advisories |
 | vitest (dev) | 2.1.9 | 5.1.2, with vite 8.4.2 | Critical tinypool and esbuild/vite advisories. The config moved to `.mts` and compiles JSX with oxc |
 
 The type check, all unit tests, the build and every pgTAP suite were re-run
 after the upgrade. No test was changed to make it pass.
+
+### zod 3 → 4 differential (consolidated from PR #134)
+
+`scripts/zod-differential/run.mjs` builds the pre-upgrade tree (fe6e636, with zod
+3.25.76) beside this one. It runs the same 4,295 synthetic inputs through every
+exported schema in both trees, then compares the outcomes: pass or fail, the
+parsed data, and the application's own messages. PR #134 reported a 3,717-case
+run, but its harness was never committed. This is a reproduction with a larger
+case set.
+
+| Outcome | Cases | Meaning |
+| --- | --- | --- |
+| Identical | 1,343 | |
+| zod default wording only | 2,902 | Same result; only zod's built-in message text differs |
+| Application message added | 34 | Still refused. zod 4 now shows the application's own message (for example "Patient surname is required.") where zod 3 showed only a type error |
+| Expected tightening | 16 | `z.string().uuid()` is RFC 9562 in zod 4. It stays only on ids of tables new in this PR (closures, referral document intents, the public intake's referral id) |
+| **Unexpected** | **0** | |
+
+Two real differences were found and fixed, not allow-listed:
+
+- **Legacy ACCESS and record ids.** zod 4's `.uuid()` rejects ids that zod 3
+  accepted. Every pre-existing id field now uses `z.guid()`, which keeps the
+  zod 3 shape.
+- **Offset date-times.** zod 4's `datetime({ offset: true })` rejects
+  `…T09:00+02:00` (no seconds) and `+0200` (no colon). It is used by ACCESS
+  delivery `received_at`, booking times and referral `startsAt`.
+  `offsetDateTime()` (`src/lib/validation/datetime.ts`) keeps zod 3's grammar
+  exactly.
+
+To check that the harness catches a real regression, the date-time fix was
+reverted. The harness then failed with 2 unexpected results.
 
 ### Campaign stress test (1,700 synthetic recipients)
 
@@ -92,6 +125,7 @@ therefore covered by unit tests with a fake storage client, not end to end.
 | **B. Automations** | |
 | UC01 birthdays (DOB from SA ID, leap-day policy, opt-in) | `patient_communications.test.sql`, `backfill_patient_dates_of_birth` dry-run tests |
 | UC01 minors: only a verified, unrevoked parent or legal guardian, never the number on the child's file; under 18 by DOB despite a stale flag; skip policy | `patient_communications.test.sql` (9 tests) |
+| Staff controls: birthday opt-in and guardian record/revoke on the patient profile. Doctor and staff only (admin refused). The documents check must be confirmed, the number is stored as E.164, adults are refused, and every change is audited. Birthday SMS stay off by default | `communications.test.ts`, `communications/route.test.ts` (27 tests), `patient_communications.test.sql` (7 more) |
 | UC02 closure announcements | Snapshot, approval and cancellation: `patient_communications.test.sql`. Recipient resolution: `recipients-audience.test.ts` (day boundaries, location, cancelled bookings, walk-ins, preference, practice-wide closures, 1,700 rows paged, unknown closure) |
 | UC03 24 h reminders, cancelled or recalculated on reschedule | `booking_hardening.test.sql` (reschedule makes queued reminders stale) |
 | **C. Native referrals** | |

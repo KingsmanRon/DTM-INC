@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(90);
+select plan(97);
 
 -- ── Fixtures (as superuser) ─────────────────────────────────────────────────
 insert into auth.users (instance_id, id, aud, role, email) values
@@ -332,6 +332,32 @@ select public.revoke_patient_sms_guardian('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
 select pg_temp.as_service();
 select ok(not exists (select 1 from public.due_birthday_patients((select d from bday)) where patient_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'),
   'a revoked guardian receives nothing');
+
+-- Staff-facing preference changes (the patient profile's Communications card)
+reset role;
+select pg_temp.impersonate('33333333-3333-3333-3333-333333333333');
+select throws_ok($$ select public.set_patient_communication_preferences('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', true, true, true, true) $$,
+  '42501', null, 'admin cannot change a patient''s communication preferences');
+select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
+select throws_ok($$ select public.set_patient_communication_preferences('99999999-9999-9999-9999-999999999999', true, true, true, true) $$,
+  'PT404', null, 'preferences for an unknown patient are refused');
+select lives_ok($$ select public.set_patient_communication_preferences('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', true, false, true, true) $$,
+  'staff record a birthday opt-in');
+reset role;
+select is((select (sms_birthday, sms_announcements, updated_by)::text from public.patient_communication_preferences
+            where patient_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+  '(t,f,22222222-2222-2222-2222-222222222222)', 'the opt-in is stored with the staff member who recorded it');
+select ok(exists (select 1 from public.audit_log_outbox
+                   where payload_json ->> 'action' = 'communication_preferences_update'
+                     and payload_json ->> 'patientId' = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+  'the preference change is audited');
+select ok(exists (select 1 from public.audit_log_outbox
+                   where payload_json ->> 'action' in ('patient_sms_guardian_set', 'patient_sms_guardian_revoked')
+                     and payload_json ->> 'patientId' = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
+                   group by payload_json ->> 'patientId' having count(distinct payload_json ->> 'action') = 2),
+  'recording and revoking a guardian are both audited');
+select ok(not has_function_privilege('anon', 'public.set_patient_communication_preferences(uuid, boolean, boolean, boolean, boolean)', 'EXECUTE'),
+  'anon cannot change preferences');
 
 -- ── 64-66: birthdays respect opt-in and the leap-day policy ────────────────
 reset role;

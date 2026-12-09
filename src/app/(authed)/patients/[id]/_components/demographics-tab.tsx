@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { PatientBundle as PatientPayload } from "@/lib/patients/bundle";
+import { CommunicationsCard } from "./communications-card";
 
 export type HospitalOption = { name: string; file_prefix: string };
 
@@ -310,6 +311,8 @@ export function DemographicsTab({ patientId, initialData, hospitals }: { patient
               </ul>
             </Block>
           )}
+
+          <CommunicationsCard patientId={patientId} />
 
           <ReassignHospitalCard
             patientId={patientId}
