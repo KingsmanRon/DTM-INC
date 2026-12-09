@@ -6,74 +6,80 @@
 --
 -- Production was built by pasting migrations into the SQL editor, so its
 -- function fingerprints differ from the repository's. This migration:
---   1. stops, changing nothing, if any of these functions has code that never
---      existed in the repository, a different security mode or a different
---      owner: that code must be reviewed and captured first;
+--   1. stops, changing nothing, if any of these functions differs from the
+--      baseline in anything but comments and whitespace between tokens
+--      (letter case and every string literal must be identical), or has a
+--      different security mode or owner: that code must be reviewed first;
 --   2. re-applies the baseline definitions (bodies identical to the
 --      repository's; header formatting from pg_get_functiondef);
 --   3. keeps the stricter of production's and the baseline's settings
 --      (search_path), and EXECUTE only for roles both grant: it never widens
 --      access;
 --   4. stops if any body then differs from the baseline.
--- On a fresh build every function is already at the baseline: no effect.
+-- Production's stricter attributes (package 2, R01) are the target in every
+-- build: EXECUTE on write_audit_entry for audit_writer and service_role only,
+-- and search_path = public, pg_temp on the four compression functions.
+-- On a fresh build the bodies are already at the baseline; only the captured
+-- production attributes above change.
 
 begin;
 
 create temporary table _reconcile_fn_spec (
-  sig text primary key, body_md5 text not null, secdef boolean not null, owner text not null,
+  sig text primary key, body_md5 text not null, strict_md5 text not null, literals_md5 text not null,
+  secdef boolean not null, owner text not null,
   config text[], grantees text[], approved_norm text[] not null
 );
 
 insert into _reconcile_fn_spec values
-    ('allocate_file_number(integer,text)', 'f9be45d897591167a2db728bcec5b929', true, 'postgres', null::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('allocate_file_number(integer,text)', 'f9be45d897591167a2db728bcec5b929', 'd49f48be8a7a8b32cf67e183ceedde4b', 'a805d50a5014c368e1ec3e2dd97256de', true,'postgres', null::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['34af80d7e0c160cde47a8c480ee2500f', '4bb26626aa223e02262113bbfb039780', 'a1b0ecc829506eb296cd3166ed1d08af', 'a6807fdfdc35fd163f90e0ef9d0c5568']::text[]),
-    ('audit_canonical_json(jsonb)', '6842952c9c8abf9cbe13bf0c3bca18dc', false, 'postgres', array['search_path=pg_catalog, public, pg_temp']::text[], array['postgres', 'service_role', 'audit_writer']::text[],
+    ('audit_canonical_json(jsonb)', '6842952c9c8abf9cbe13bf0c3bca18dc', '2ba7882edc5c16ec3405d1f8ea402446', '799f08e7305b6ffa387a151587b2c746', false,'postgres', array['search_path=pg_catalog, public, pg_temp']::text[], array['postgres', 'service_role', 'audit_writer']::text[],
      array['2ba7882edc5c16ec3405d1f8ea402446']::text[]),
-    ('audit_iso8601_utc(timestamp with time zone)', '3a8b4accf76804e972cbfa00233a81b9', false, 'postgres', array['search_path=pg_catalog, public, pg_temp']::text[], array['postgres', 'service_role', 'audit_writer']::text[],
+    ('audit_iso8601_utc(timestamp with time zone)', '3a8b4accf76804e972cbfa00233a81b9', 'f7a271a79746d19031728f08a1edf506', 'd1fdc9fcacaa0c3a9af45128fd0d83b6', false,'postgres', array['search_path=pg_catalog, public, pg_temp']::text[], array['postgres', 'service_role', 'audit_writer']::text[],
      array['87ebb4ec37d6f5e161aa423f1b6069f8']::text[]),
-    ('create_app_secret(text,text,text)', '96a7fa3851c5cde92cb3c3264fbfb57b', true, 'postgres', array['search_path=public, vault']::text[], array['postgres', 'service_role']::text[],
+    ('create_app_secret(text,text,text)', '96a7fa3851c5cde92cb3c3264fbfb57b', 'c72d2fa64faf5786930dec4baaa064b1', '55cc6aff01d553a5d957cbac62510d22', true,'postgres', array['search_path=public, vault']::text[], array['postgres', 'service_role']::text[],
      array['c72d2fa64faf5786930dec4baaa064b1']::text[]),
-    ('current_app_role()', 'f9f4ee7163c0ad94eaf48f1425b8c22b', true, 'postgres', array['search_path=""']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('current_app_role()', 'f9f4ee7163c0ad94eaf48f1425b8c22b', '904fe3a9bbeef1f5da8f504364c00c71', '8bba2e7581d1ada907cb3df4e962a5c8', true,'postgres', array['search_path=""']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['1ecf18a08094cced7bf213732fbdddae', '904fe3a9bbeef1f5da8f504364c00c71', 'a9ffd340b73117762aa9911523723e20']::text[]),
-    ('documents_pending_backup(integer)', 'eb386b752b9a874ee268b0c65ca3433c', false, 'postgres', array['search_path=""']::text[], array['postgres', 'service_role']::text[],
+    ('documents_pending_backup(integer)', 'eb386b752b9a874ee268b0c65ca3433c', '0929f39e1e3c493057a9ec9b692477ca', '1e26a8e68523a4d441c39f75508950fd', false,'postgres', array['search_path=""']::text[], array['postgres', 'service_role']::text[],
      array['0929f39e1e3c493057a9ec9b692477ca', 'c32ad125736328beb3b21ca7659d791d', 'dbf6a3d269170272495e85481e362fef']::text[]),
-    ('documents_pending_backup_count()', '6473e15e2a997661468f5a89a4181017', false, 'postgres', array['search_path=""']::text[], array['postgres', 'service_role']::text[],
+    ('documents_pending_backup_count()', '6473e15e2a997661468f5a89a4181017', 'e1dbb6db459016cb5ed0bad222b79dd2', '979ccc1b2c8914faedb12065055c88dd', false,'postgres', array['search_path=""']::text[], array['postgres', 'service_role']::text[],
      array['5fc75bc35d761666d7206cbf91d0fc39', '68e83ddda22518b636e2fe4007e63e34', 'e1dbb6db459016cb5ed0bad222b79dd2']::text[]),
-    ('enforce_clinical_note_author_is_doctor()', '69bfeba9bd0bebfbc8e018602a3ef8a7', false, 'postgres', null::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('enforce_clinical_note_author_is_doctor()', '69bfeba9bd0bebfbc8e018602a3ef8a7', '41e0e3290408d405b219ace3f8d66055', 'eee53f05faa01803ba1ac7bba329dd84', false,'postgres', null::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['41e0e3290408d405b219ace3f8d66055']::text[]),
-    ('get_my_app_profile()', '176abb1741eb307533c3923aacd0bef7', true, 'postgres', array['search_path=public']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('get_my_app_profile()', '176abb1741eb307533c3923aacd0bef7', '55e18c9e33e5eabfe36c3fd669e02481', 'd41d8cd98f00b204e9800998ecf8427e', true,'postgres', array['search_path=public']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['55e18c9e33e5eabfe36c3fd669e02481']::text[]),
-    ('lease_patient_document_for_compression(uuid)', '0c05d1c7dec5ac36b00ade145329930f', false, 'postgres', null::text[], array['postgres', 'service_role']::text[],
+    ('lease_patient_document_for_compression(uuid)', '0c05d1c7dec5ac36b00ade145329930f', '5572db48495150e657c0720d773b682e', '9c88ec73ba9c151f140fa6f6c3480ca7', false,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
      array['5572db48495150e657c0720d773b682e']::text[]),
-    ('onboard_patient(uuid,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)', '0d511a3f71cc49b4cf708e30ae26f6ff', true, 'postgres', array['search_path=public, auth, pg_temp']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('onboard_patient(uuid,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)', '0d511a3f71cc49b4cf708e30ae26f6ff', '9d04590b54cd2f670c0b4d0bdc4fbb2c', '7cc188213a7ede738816a8d939b77a7a', true,'postgres', array['search_path=public, auth, pg_temp']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['115ab1a29114b67473d1b8b22a859ccc', '16af7e9ec0940c49247c71cc89b7324c', '2d60fa1b6497b767c6c517d96b8ed1cb', '2dbeaca76ab1a944b39ee9210cde3c8a', '445df4e65fe1fa48f0acc0bf930d54eb', '6fb96c876a6384cf07db27f85ea6ca65', '70cc315f44c50e16a039ed891527e87e', '764195c7475b20108140e572adeff823', '76af021e88bb685f950d15269407d616', '8f79d84fde29fa2763f89ee2b4f76f18', 'da739bc2305ff2a395fe02214913f0db', 'f80d595b18b8093ea2379a64c4b1ed6d']::text[]),
-    ('patient_document_compression_status_counts()', '1b2c20e12f8eda1d8297b51f12021de2', false, 'postgres', null::text[], array['postgres', 'service_role']::text[],
+    ('patient_document_compression_status_counts()', '1b2c20e12f8eda1d8297b51f12021de2', 'f033292103767ab8a7f1cbf2e888493c', 'd41d8cd98f00b204e9800998ecf8427e', false,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
      array['f033292103767ab8a7f1cbf2e888493c']::text[]),
-    ('prevent_consent_record_mutation()', '0203f60f426e3cc5134417ef6542751e', false, 'postgres', array['search_path=""']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('prevent_consent_record_mutation()', '0203f60f426e3cc5134417ef6542751e', '255bc8d2cda355e41dd4f1c689da5dbb', '34d892fef3ba5cd3110343c06acd5217', false,'postgres', array['search_path=""']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['c69e31e2cc6de458cb515a1b00bd32f8']::text[]),
-    ('prevent_finalised_clinical_note_mutation()', '8ac2a9455575afcc6ae655e3ac9abff9', false, 'postgres', array['search_path=""']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('prevent_finalised_clinical_note_mutation()', '8ac2a9455575afcc6ae655e3ac9abff9', 'ea4d0b4f791e6b6162e1216bb4c2d492', 'a8fcd85297399852070fe1a078a27cdc', false,'postgres', array['search_path=""']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['51e47268f7d3a6dee0b7ddda6180ab39', '787d378ee36e29ed5b42b85af7caa4d5']::text[]),
-    ('read_app_secret(text)', 'bbe3e671eae86a9cee8b294e34e0285b', true, 'postgres', array['search_path=public, vault']::text[], array['postgres', 'service_role']::text[],
+    ('read_app_secret(text)', 'bbe3e671eae86a9cee8b294e34e0285b', 'f10769a84d9326531fd07489b4e3894f', '2b6a8beaf6862ad60c695115d1dbaab7', true,'postgres', array['search_path=public, vault']::text[], array['postgres', 'service_role']::text[],
      array['0a42fbb7823f59f642ecbd8177c73593', '290da90aa922774a5083dd6b388b05d2']::text[]),
-    ('release_maintenance_lock(text)', '5fdf9aed367f94904f1edea1af0d31ff', true, 'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
+    ('release_maintenance_lock(text)', '5fdf9aed367f94904f1edea1af0d31ff', '742c17ce20ac723285cbcf300c4b7a72', 'd41d8cd98f00b204e9800998ecf8427e', true,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
      array['742c17ce20ac723285cbcf300c4b7a72', 'a68b610e4fa27ffcd7285a8ec53474f2']::text[]),
-    ('rollback_patient_document_compression(uuid,text)', '7bcc5562991c5c0433cdd5b8fd84523c', false, 'postgres', null::text[], array['postgres', 'service_role']::text[],
+    ('rollback_patient_document_compression(uuid,text)', '7bcc5562991c5c0433cdd5b8fd84523c', 'f06618f57432b2e7b6a064528dd6db8b', '71aea6d1a8755162c4ff63dbfb2a0a09', false,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
      array['f06618f57432b2e7b6a064528dd6db8b']::text[]),
-    ('set_updated_at()', '7eb7a124693fea28124edfd2e7860d87', false, 'postgres', null::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('set_updated_at()', '7eb7a124693fea28124edfd2e7860d87', '494c5a61690c77d73ce0d415f244e276', 'd41d8cd98f00b204e9800998ecf8427e', false,'postgres', null::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['494c5a61690c77d73ce0d415f244e276']::text[]),
-    ('stage_billing_export_items(uuid,text,date,uuid[])', '284be3a45a2b53221b2008df174d8198', true, 'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('stage_billing_export_items(uuid,text,date,uuid[])', '284be3a45a2b53221b2008df174d8198', '657afbb536dbbef7d2b994f000263f38', '97c43a6f1d51d02e335e777180a4ea28', true,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['657afbb536dbbef7d2b994f000263f38', '6e727a8662648487793547efbc61f0fe', 'a4ddb8452c4523b7f68f6b9f385bf0ea']::text[]),
-    ('swap_patient_document_to_compressed(uuid,text,text,text,text,bigint,text,integer)', '32fcf4e8ebf7f48352bfcbca2ae0aabf', false, 'postgres', null::text[], array['postgres', 'service_role']::text[],
+    ('swap_patient_document_to_compressed(uuid,text,text,text,text,bigint,text,integer)', '32fcf4e8ebf7f48352bfcbca2ae0aabf', '80d405b13cc4f5ee9a5a3bc3d7ba3481', '328494d85fbf1d460273f20b450d7fd9', false,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
      array['80d405b13cc4f5ee9a5a3bc3d7ba3481']::text[]),
-    ('try_acquire_maintenance_lock(text,integer)', '68e7bf2f1058cb07abfc77a1a0162c6b', true, 'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
+    ('try_acquire_maintenance_lock(text,integer)', '68e7bf2f1058cb07abfc77a1a0162c6b', '7ff256f2adb02c63575dc92e8a13a7ac', '4489ad4823fa02cea21b7b101a6e77ec', true,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'service_role']::text[],
      array['098cb59c1c64d8301425fe02f6439b5d', '3530df7e3dd26b1d8041f5524bc8a464', '7ff256f2adb02c63575dc92e8a13a7ac']::text[]),
-    ('update_app_secret(text,text,text)', '1dfc19158ce46f64f33e9c1a8465550c', true, 'postgres', array['search_path=public, vault']::text[], array['postgres', 'service_role']::text[],
+    ('update_app_secret(text,text,text)', '1dfc19158ce46f64f33e9c1a8465550c', 'bd4d18bd6bd47d31ee97c0cc2d752523', '845af019efdcf07e6382881fc4ef6ef2', true,'postgres', array['search_path=public, vault']::text[], array['postgres', 'service_role']::text[],
      array['bd4d18bd6bd47d31ee97c0cc2d752523']::text[]),
-    ('void_clinical_note(uuid,text)', '12fcf205d0e3322d5d8143f87c6059d7', false, 'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'authenticated', 'service_role']::text[],
+    ('void_clinical_note(uuid,text)', '12fcf205d0e3322d5d8143f87c6059d7', '1f85c2ceaf0850f0f48a7a8c83ca66f7', '42ae386adc55ea73151db6705f3f8d54', false,'postgres', array['search_path=public, pg_temp']::text[], array['postgres', 'authenticated', 'service_role']::text[],
      array['975b98aacf44d81ad5bbbfe6aef0cce7']::text[]),
-    ('write_audit_entry(text,text,uuid,role_name,audit_action,text,uuid,uuid,jsonb,inet,text,timestamp with time zone)', '46c9ecd19c9b8bad94604df7a005a63d', true, 'audit_writer', array['search_path=public, pg_temp']::text[], array['audit_writer', 'authenticated', 'service_role']::text[],
+    ('write_audit_entry(text,text,uuid,role_name,audit_action,text,uuid,uuid,jsonb,inet,text,timestamp with time zone)', '46c9ecd19c9b8bad94604df7a005a63d', '15a26d28acb2220640007fb46a0df71e', '561838ed2bffab5ffdfe4a7af04f145c', true,'audit_writer', array['search_path=public, pg_temp']::text[], array['audit_writer', 'service_role']::text[],
      array['15a26d28acb2220640007fb46a0df71e', '94457ae6deb9fc91554b0f3e8427201e', 'fa61c002700c9c298c567effdf8af8ed']::text[]),
-    ('write_audit_entry_atomic(uuid,role_name,audit_action,text,text,uuid,jsonb,inet,text,timestamp with time zone)', '1967fa1e2a2d4320b7a2f4a23ccf654d', true, 'audit_writer', array['search_path=pg_catalog, public, extensions, pg_temp', 'row_security=on']::text[], array['audit_writer', 'service_role']::text[],
+    ('write_audit_entry_atomic(uuid,role_name,audit_action,text,text,uuid,jsonb,inet,text,timestamp with time zone)', '1967fa1e2a2d4320b7a2f4a23ccf654d', '5109c51d435f607fba11fbc6cf50ec1b', '3a85a89817d624ca250c4d07c28e16a1', true,'audit_writer', array['search_path=pg_catalog, public, extensions, pg_temp', 'row_security=on']::text[], array['audit_writer', 'service_role']::text[],
      array['5109c51d435f607fba11fbc6cf50ec1b', '53dc621113ac72c9ce10ae8129f20466', '85a1a729f48f1108b1cebfba0a4914a2']::text[]);
 
 create temporary table _reconcile_fn_before as
@@ -87,11 +93,16 @@ do $pre$
 declare s record; p record; v_norm text; v_problems text[] := '{}';
 begin
   for s in select * from _reconcile_fn_spec order by sig loop
-    select pr.prosecdef, pg_get_userbyid(pr.proowner) as owner, pr.prosrc into p from pg_proc pr where pr.oid = to_regprocedure(s.sig);
+    select pr.prosecdef, pg_get_userbyid(pr.proowner) as owner, pr.prosrc,
+           md5(regexp_replace(regexp_replace(pr.prosrc, '--[^\n]*', '', 'g'), '\s+', '', 'g')) as strict_md5, md5(coalesce((select string_agg(m[1], E'\n' order by o) from regexp_matches(regexp_replace(pr.prosrc, '--[^\n]*', '', 'g'), '(''(?:[^'']|'''')*'')', 'g') with ordinality t(m, o)), '')) as literals_md5
+      into p from pg_proc pr where pr.oid = to_regprocedure(s.sig);
     if not found then v_problems := v_problems || format('%s: missing (signature differs?)', s.sig); continue; end if;
     v_norm := md5(regexp_replace(regexp_replace(lower(p.prosrc), '--[^\n]*', '', 'g'), '\s+', '', 'g'));
     if not v_norm = any (s.approved_norm) then
       v_problems := v_problems || format('%s: code not from the repository; capture it before reconciling', s.sig);
+    elsif p.strict_md5 <> s.strict_md5 or p.literals_md5 <> s.literals_md5 then
+      v_problems := v_problems || format('%s: differs from the baseline in letter case, a string literal or version (%s); review it before reconciling',
+        s.sig, concat_ws(', ', case when p.strict_md5 <> s.strict_md5 then 'code' end, case when p.literals_md5 <> s.literals_md5 then 'literals' end));
     end if;
     if p.prosecdef is distinct from s.secdef then
       v_problems := v_problems || format('%s: security %s in this database, %s in the baseline', s.sig,
@@ -331,6 +342,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.lease_patient_document_for_compression(p_id uuid)
  RETURNS SETOF patient_documents
  LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 declare
   v_status text;
@@ -668,6 +680,7 @@ CREATE OR REPLACE FUNCTION public.patient_document_compression_status_counts()
  RETURNS TABLE(compression_status text, n bigint)
  LANGUAGE sql
  STABLE
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
   select pd.compression_status, count(*)::bigint
   from public.patient_documents pd
@@ -792,6 +805,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.rollback_patient_document_compression(p_id uuid, p_expected_compressed_key text)
  RETURNS integer
  LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 declare
   v_count integer;
@@ -885,6 +899,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.swap_patient_document_to_compressed(p_id uuid, p_expected_old_key text, p_original_hash text, p_original_mime text, p_compressed_path text, p_compressed_size bigint, p_compressed_hash text, p_final_quality integer)
  RETURNS integer
  LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
 AS $function$
 declare
   v_count integer;

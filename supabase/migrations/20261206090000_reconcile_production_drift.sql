@@ -1,5 +1,6 @@
--- Reconcile production's out-of-repository schema changes (G0 inspection,
--- 9 December 2026). docs/release/reconciliation/README.md has the analysis.
+-- Reconcile production's out-of-repository schema changes (G0 inspection and
+-- read-only package 2, 9 December 2026). docs/release/reconciliation/README.md
+-- has the analysis.
 --
 -- Production was built by pasting migrations into the SQL editor, and some
 -- changes were made there that the repository never recorded. This migration
@@ -15,6 +16,8 @@
 --      is captured.
 --   D. roles: the extra SELECT policy production has is folded into the
 --      baseline policy (identical effect).
+--   E. patient-documents bucket: production's 25 MiB limit is captured (the
+--      app still enforces 10 MB after optimisation).
 --
 -- Converge or stop: every item is first compared with what this database
 -- has. When it already matches the captured production definition, nothing
@@ -22,16 +25,14 @@
 -- build), it is converted. Anything else stops the whole migration before a
 -- single change, with the list of differences.
 --
--- !! PROVISIONAL CAPTURE !! The captured definitions below marked
--- "provisional" are reconstructed from the G0 findings. Replace them with the
--- exact production definitions from inspection package 2 (R03, R08, R09) and
--- re-run scripts/reconciliation/rehearse-reconciliation.sh before G1. Until
--- then this migration stops on production instead of guessing.
+-- The captured definitions are production's, as package 2 reported them
+-- (R03, R08, R09, R10). On production every item already matches, so this
+-- migration changes nothing there except dropping the duplicate roles policy.
 --
--- Not changed here, by decision (README, "Accepted differences"): column
--- order of file_number_reservations; practice_settings.doctor_qualifications
--- default; the patient-documents bucket size limit (owner decision); the
--- audit outbox (no event is replayed or deleted).
+-- Not changed here, by decision (README §1): column order of
+-- file_number_reservations; practice_settings.doctor_qualifications default;
+-- the values in the document optimisation and retention columns; the audit
+-- outbox (no event is replayed or deleted).
 
 begin;
 
@@ -55,17 +56,17 @@ begin
   create temporary table _pt (like public.patients) on commit drop;
 
   ----------------------------------------------------------------------------
-  -- A. patient_documents columns (provisional types; R03)
+  -- A. patient_documents columns (R03: all nullable, no default)
   ----------------------------------------------------------------------------
   for c in select * from (values
       ('upload_optimisation_status',  'text',                     false, null),
       ('upload_optimisation_version', 'text',                     false, null),
       ('source_mime_type',            'text',                     false, null),
       ('source_file_size',            'bigint',                   false, null),
-      ('source_retention_status',     'text',                     true,  '''retained''::text'),
+      ('source_retention_status',     'text',                     false, null),
       ('source_object_checked_at',    'timestamp with time zone', false, null),
       ('source_deleted_at',           'timestamp with time zone', false, null),
-      ('source_deleted_by',           'uuid',                     false, null),
+      ('source_deleted_by',           'text',                     false, null),
       ('source_delete_reason',        'text',                     false, null)
     ) s(col, typ, not_null, dflt)
   loop
@@ -95,8 +96,10 @@ begin
     end if;
   end loop;
 
-  -- compression_status: production has no default and allows NULL
-  -- (provisional; R03). The repository had NOT NULL DEFAULT 'pending' (0055).
+  -- compression_status: production has no default and allows NULL (R03);
+  -- 2,846 production rows are NULL. The repository had NOT NULL DEFAULT
+  -- 'pending' (0055), which would queue every new upload for the compression
+  -- worker; production does not.
   select a.attnotnull, pg_get_expr(d.adbin, d.adrelid) into v_notnull, v_actual
     from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
    where a.attrelid = 'public.patient_documents'::regclass and a.attname = 'compression_status';
@@ -110,16 +113,16 @@ begin
       case when v_notnull then ' not null' else ' nullable' end, coalesce(v_actual, 'none'));
   end if;
 
-  -- Constraints (provisional definitions; R03).
+  -- Constraints (R03; all validated in production).
   for c in select * from (values
       ('patient_documents_upload_optimisation_status_chk',
-       'check (upload_optimisation_status is null or upload_optimisation_status in (''pending'', ''optimised'', ''not_required'', ''failed''))'),
+       'check (upload_optimisation_status is null or upload_optimisation_status in (''not_applicable'', ''not_needed'', ''optimised'', ''failed'', ''unknown''))'),
       ('patient_documents_source_file_size_chk',
-       'check (source_file_size is null or source_file_size > 0)'),
+       'check (source_file_size is null or source_file_size >= 0)'),
       ('patient_documents_source_retention_status_chk',
-       'check (source_retention_status in (''retained'', ''pending_deletion'', ''deleted''))'),
+       'check (source_retention_status is null or source_retention_status in (''retained'', ''not_retained_at_ingest'', ''deleted'', ''missing'', ''not_applicable'', ''unknown''))'),
       ('patient_documents_deleted_source_audit_chk',
-       'check ((source_deleted_at is null and source_deleted_by is null and source_delete_reason is null) or (source_deleted_at is not null and source_delete_reason is not null))')
+       'check (source_retention_status is distinct from ''deleted'' or (source_deleted_at is not null and nullif(btrim(source_deleted_by), '''') is not null and nullif(btrim(source_delete_reason), '''') is not null))')
     ) s(name, def)
   loop
     execute format('alter table _pd add constraint %I %s not valid', c.name, c.def);
@@ -136,28 +139,29 @@ begin
     end if;
   end loop;
 
-  -- Pending-work index: production's predicate also covers NULL status
-  -- (provisional; R03).
+  -- Pending-work index: production's predicate also excludes archived
+  -- documents (R03).
   create index _pd_expected on _pd (uploaded_at)
-    where compression_status is null or compression_status in ('pending', 'failed', 'in_progress', 'uploaded', 'verified');
+    where archived_at is null and compression_status in ('pending', 'failed', 'in_progress', 'uploaded', 'verified');
   create index _pd_repo on _pd (uploaded_at)
     where compression_status in ('pending', 'failed', 'in_progress', 'uploaded', 'verified');
   v_expected := regexp_replace(pg_get_indexdef('_pd_expected'::regclass), '^CREATE INDEX \S+ ON \S+ ', '');
   v_repo := regexp_replace(pg_get_indexdef('_pd_repo'::regclass), '^CREATE INDEX \S+ ON \S+ ', '');
   v_actual := regexp_replace(pg_get_indexdef(to_regclass('public.patient_documents_compression_pending_idx')), '^CREATE INDEX \S+ ON \S+ ', '');
   if v_actual is null then
-    v_actions := v_actions || 'create index patient_documents_compression_pending_idx on public.patient_documents (uploaded_at) where compression_status is null or compression_status in (''pending'', ''failed'', ''in_progress'', ''uploaded'', ''verified'')'::text;
+    v_actions := v_actions || 'create index patient_documents_compression_pending_idx on public.patient_documents (uploaded_at) where archived_at is null and compression_status in (''pending'', ''failed'', ''in_progress'', ''uploaded'', ''verified'')'::text;
   elsif v_actual = v_expected then
     null;
   elsif v_actual = v_repo then
     v_actions := v_actions || 'drop index public.patient_documents_compression_pending_idx'::text
-                           || 'create index patient_documents_compression_pending_idx on public.patient_documents (uploaded_at) where compression_status is null or compression_status in (''pending'', ''failed'', ''in_progress'', ''uploaded'', ''verified'')'::text;
+                           || 'create index patient_documents_compression_pending_idx on public.patient_documents (uploaded_at) where archived_at is null and compression_status in (''pending'', ''failed'', ''in_progress'', ''uploaded'', ''verified'')'::text;
   else
     v_problems := v_problems || format('index patient_documents_compression_pending_idx is %s; captured %s', v_actual, v_expected);
   end if;
 
   ----------------------------------------------------------------------------
-  -- B. file_number_reservations (provisional seq type; R08)
+  -- B. file_number_reservations (R08: integer seq, reason not null, RLS
+  --    forced; 9 rows, all consumed, none with seq <= 0)
   ----------------------------------------------------------------------------
   select format_type(atttypid, atttypmod) into v_actual from pg_attribute
    where attrelid = 'public.file_number_reservations'::regclass and attname = 'seq' and not attisdropped;
@@ -198,8 +202,8 @@ begin
   end if;
 
   ----------------------------------------------------------------------------
-  -- C. patients_identity_minor_guardrails: production's definition,
-  --    validated (provisional definition; R09)
+  -- C. patients_identity_minor_guardrails: the repository definition,
+  --    validated, as production has it (R09: all 1,741 rows satisfy it)
   ----------------------------------------------------------------------------
   alter table _pt add constraint patients_identity_minor_guardrails check (
     (is_minor is false and id_type is not null and id_type::text in ('sa_id', 'passport')
@@ -235,9 +239,29 @@ begin
   end if;
 
   ----------------------------------------------------------------------------
+  -- E. patient-documents bucket: production's 25 MiB limit and MIME list (R10)
+  ----------------------------------------------------------------------------
+  select file_size_limit::text, allowed_mime_types::text into v_actual, v_repo
+    from storage.buckets where id = 'patient-documents';
+  if not found then
+    v_problems := v_problems || 'storage bucket patient-documents is missing'::text;
+  else
+    if v_repo is distinct from '{application/pdf,image/jpeg,image/png,image/heic,image/webp}' then
+      v_problems := v_problems || format('bucket patient-documents allows %s; captured application/pdf, image/jpeg, image/png, image/heic, image/webp', coalesce(v_repo, 'any type'));
+    end if;
+    if v_actual = '26214400' then
+      null;
+    elsif v_actual = '10485760' then
+      v_actions := v_actions || 'update storage.buckets set file_size_limit = 26214400 where id = ''patient-documents'''::text;
+    else
+      v_problems := v_problems || format('bucket patient-documents file_size_limit is %s; captured 26214400', coalesce(v_actual, 'none'));
+    end if;
+  end if;
+
+  ----------------------------------------------------------------------------
   if cardinality(v_problems) > 0 then
     raise exception 'production drift reconciliation stopped, nothing changed: %', array_to_string(v_problems, '; ')
-      using hint = 'Capture the production definitions from inspection package 2 (docs/release/reconciliation) and re-run the rehearsal.';
+      using hint = 'This database differs from the production definitions captured by package 2 (docs/release/reconciliation). Investigate before going further.';
   end if;
   foreach v_action in array v_actions loop
     execute v_action;

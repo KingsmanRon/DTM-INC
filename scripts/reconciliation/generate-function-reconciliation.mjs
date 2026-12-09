@@ -18,6 +18,9 @@
 //      production has none; a conflict stops). EXECUTE is the intersection of
 //      production's and the baseline's grantees: never wider than either.
 //      Every body must then equal the baseline exactly.
+//   4. Where package 2 (R01) showed production stricter than the baseline,
+//      CAPTURED below adopts production's attributes for every build, so a
+//      fresh database matches production.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -40,8 +43,17 @@ const names = [...approved.keys()].sort();
 const recorded = psql("select coalesce(max(version), '') from supabase_migrations.schema_migrations where version >= '20261207'").trim();
 if (recorded) throw new Error(`database has release migration ${recorded}: generate from the baseline build (release migrations held out)`);
 
+// Code fingerprints the pre-check compares with the baseline. STRICT ignores
+// only comments and whitespace (letter case counts); LITERALS is every string
+// literal, exactly. Together they rule out the differences a lowercase,
+// whitespace-free comparison would hide (for example "T" versus "t" inside a
+// to_char format). Inspection package 3 (P02) uses the same expressions.
+const STRICT = (x) => `md5(regexp_replace(regexp_replace(${x}, '--[^\\n]*', '', 'g'), '\\s+', '', 'g'))`;
+const LITERALS = (x) => `md5(coalesce((select string_agg(m[1], E'\\n' order by o) from regexp_matches(regexp_replace(${x}, '--[^\\n]*', '', 'g'), '(''(?:[^'']|'''')*'')', 'g') with ordinality t(m, o)), ''))`;
+
 const rows = JSON.parse(psql(`select jsonb_agg(jsonb_build_object(
     'name', p.proname, 'sig', p.oid::regprocedure::text, 'def', pg_get_functiondef(p.oid), 'body_md5', md5(p.prosrc),
+    'strict_md5', ${STRICT("p.prosrc")}, 'literals_md5', ${LITERALS("p.prosrc")},
     'secdef', p.prosecdef, 'owner', pg_get_userbyid(p.proowner), 'config', p.proconfig,
     'execute', (select jsonb_agg((case when x.grantee = 0 then 'PUBLIC' else pg_get_userbyid(x.grantee)::text end) order by 1)
                   from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x where x.privilege_type = 'EXECUTE'))
@@ -55,11 +67,43 @@ for (const r of rows) {
 }
 for (const n of names) if (!byName.has(n)) throw new Error(`baseline build lacks ${n}`);
 
+// Production attributes captured by inspection package 2 (R01, 9 December 2026)
+// that are stricter than the baseline. They become the target everywhere.
+const CAPTURED = {
+  // Production grants EXECUTE to audit_writer and service_role only; the
+  // baseline also granted authenticated. The app never calls it directly.
+  write_audit_entry: { execute: ["audit_writer", "service_role"] },
+  // Production pins search_path on the four document compression functions.
+  lease_patient_document_for_compression: { config: ["search_path=public, pg_temp"] },
+  patient_document_compression_status_counts: { config: ["search_path=public, pg_temp"] },
+  rollback_patient_document_compression: { config: ["search_path=public, pg_temp"] },
+  swap_patient_document_to_compressed: { config: ["search_path=public, pg_temp"] },
+};
+for (const n of Object.keys(CAPTURED)) if (!byName.has(n)) throw new Error(`CAPTURED names unknown function ${n}`);
+const setClause = (cfg) => cfg.map((c) => {
+  const [k, v] = [c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1)];
+  return ` SET ${k} TO ${v.split(/,\s*/).map((x) => `'${x}'`).join(", ")}\n`;
+}).join("");
+for (const [n, c] of Object.entries(CAPTURED)) {
+  const r = byName.get(n);
+  if (c.config) {
+    if (r.config) throw new Error(`${n}: baseline already has settings ${r.config}; review CAPTURED`);
+    r.config = c.config;
+    r.def = r.def.replace(/^AS \$function\$/m, `${setClause(c.config)}AS $function$`);
+    if (!r.def.includes(setClause(c.config))) throw new Error(`${n}: could not place SET clause`);
+  }
+  if (c.execute) {
+    const extra = c.execute.filter((g) => !r.execute.includes(g));
+    if (extra.length) throw new Error(`${n}: CAPTURED would widen EXECUTE to ${extra}`);
+    r.execute = c.execute;
+  }
+}
+
 const lit = (s) => (s === null || s === undefined ? "null" : `'${String(s).replace(/'/g, "''")}'`);
 const arr = (a) => (a && a.length ? `array[${a.map(lit).join(", ")}]::text[]` : "null::text[]");
 const spec = names.map((n) => {
   const r = byName.get(n);
-  return `    (${lit(r.sig)}, ${lit(r.body_md5)}, ${r.secdef}, ${lit(r.owner)}, ${arr(r.config)}, ${arr(r.execute)},\n     ${arr([...approved.get(n)].sort())})`;
+  return `    (${lit(r.sig)}, ${lit(r.body_md5)}, ${lit(r.strict_md5)}, ${lit(r.literals_md5)}, ${r.secdef},${lit(r.owner)}, ${arr(r.config)}, ${arr(r.execute)},\n     ${arr([...approved.get(n)].sort())})`;
 }).join(",\n");
 
 const header = `-- Reconcile the 25 functions the G0 production inspection flagged (9 December 2026).
@@ -70,21 +114,27 @@ const header = `-- Reconcile the 25 functions the G0 production inspection flagg
 --
 -- Production was built by pasting migrations into the SQL editor, so its
 -- function fingerprints differ from the repository's. This migration:
---   1. stops, changing nothing, if any of these functions has code that never
---      existed in the repository, a different security mode or a different
---      owner: that code must be reviewed and captured first;
+--   1. stops, changing nothing, if any of these functions differs from the
+--      baseline in anything but comments and whitespace between tokens
+--      (letter case and every string literal must be identical), or has a
+--      different security mode or owner: that code must be reviewed first;
 --   2. re-applies the baseline definitions (bodies identical to the
 --      repository's; header formatting from pg_get_functiondef);
 --   3. keeps the stricter of production's and the baseline's settings
 --      (search_path), and EXECUTE only for roles both grant: it never widens
 --      access;
 --   4. stops if any body then differs from the baseline.
--- On a fresh build every function is already at the baseline: no effect.
+-- Production's stricter attributes (package 2, R01) are the target in every
+-- build: EXECUTE on write_audit_entry for audit_writer and service_role only,
+-- and search_path = public, pg_temp on the four compression functions.
+-- On a fresh build the bodies are already at the baseline; only the captured
+-- production attributes above change.
 
 begin;
 
 create temporary table _reconcile_fn_spec (
-  sig text primary key, body_md5 text not null, secdef boolean not null, owner text not null,
+  sig text primary key, body_md5 text not null, strict_md5 text not null, literals_md5 text not null,
+  secdef boolean not null, owner text not null,
   config text[], grantees text[], approved_norm text[] not null
 );
 
@@ -102,11 +152,16 @@ do $pre$
 declare s record; p record; v_norm text; v_problems text[] := '{}';
 begin
   for s in select * from _reconcile_fn_spec order by sig loop
-    select pr.prosecdef, pg_get_userbyid(pr.proowner) as owner, pr.prosrc into p from pg_proc pr where pr.oid = to_regprocedure(s.sig);
+    select pr.prosecdef, pg_get_userbyid(pr.proowner) as owner, pr.prosrc,
+           ${STRICT("pr.prosrc")} as strict_md5, ${LITERALS("pr.prosrc")} as literals_md5
+      into p from pg_proc pr where pr.oid = to_regprocedure(s.sig);
     if not found then v_problems := v_problems || format('%s: missing (signature differs?)', s.sig); continue; end if;
     v_norm := md5(regexp_replace(regexp_replace(lower(p.prosrc), '--[^\\n]*', '', 'g'), '\\s+', '', 'g'));
     if not v_norm = any (s.approved_norm) then
       v_problems := v_problems || format('%s: code not from the repository; capture it before reconciling', s.sig);
+    elsif p.strict_md5 <> s.strict_md5 or p.literals_md5 <> s.literals_md5 then
+      v_problems := v_problems || format('%s: differs from the baseline in letter case, a string literal or version (%s); review it before reconciling',
+        s.sig, concat_ws(', ', case when p.strict_md5 <> s.strict_md5 then 'code' end, case when p.literals_md5 <> s.literals_md5 then 'literals' end));
     end if;
     if p.prosecdef is distinct from s.secdef then
       v_problems := v_problems || format('%s: security %s in this database, %s in the baseline', s.sig,
@@ -187,3 +242,24 @@ commit;
 
 writeFileSync(OUT, header + "\n" + defs + footer);
 console.log(`wrote ${OUT}: ${names.length} functions`);
+
+// Inspection package 3, P02: the same fingerprints, read-only, so production
+// can be checked before G1. Rewrites the block between the P02 markers.
+const P3 = "docs/release/reconciliation/inspection-3.sql";
+const p3 = readFileSync(P3, "utf8");
+const p02 = `-- @@P02 BEGIN (generated by scripts/reconciliation/generate-function-reconciliation.mjs)
+-- P02 Function code compared with the repository baseline.
+with expected(sig, strict_md5, literals_md5) as (values
+${names.map((n) => { const r = byName.get(n); return `  (${lit(r.sig)}, ${lit(r.strict_md5)}, ${lit(r.literals_md5)})`; }).join(",\n")}
+)
+select 'p02_function_code' as q,
+       jsonb_agg(jsonb_build_object('k', e.sig,
+         'ok', coalesce(p.strict_md5 = e.strict_md5 and p.literals_md5 = e.literals_md5, false),
+         'code_matches', p.strict_md5 = e.strict_md5, 'literals_match', p.literals_md5 = e.literals_md5) order by e.sig) as rows
+  from expected e
+  left join lateral (select ${STRICT("pr.prosrc")} as strict_md5, ${LITERALS("pr.prosrc")} as literals_md5
+                       from pg_proc pr where pr.oid = to_regprocedure('public.' || e.sig)) p on true;
+-- @@P02 END`;
+if (!/-- @@P02 BEGIN[\s\S]*?-- @@P02 END/.test(p3)) throw new Error(`${P3}: P02 markers missing`);
+writeFileSync(P3, p3.replace(/-- @@P02 BEGIN[\s\S]*?-- @@P02 END/, () => p02));
+console.log(`wrote ${P3}: P02 for ${names.length} functions`);

@@ -1,179 +1,198 @@
 # Production schema reconciliation (9 December 2026)
 
-**Decision: G0 done (drift found). G1 and G2 remain NO-GO.** The
-reconciliation is built and rehearsed against a synthetic production-shaped
-database. It cannot be approved until read-only package 2 has been run on
-production and its results replace the values this branch still assumes.
+**Decision: G1 and G2 remain NO-GO.**
+
+Package 2 has been run on production (PostgreSQL 17.6). Every value this
+branch previously assumed has been replaced with what production actually
+has. The rehearsal passes on that exact shape. The direct-write history is
+explained, and the app currently in production has been proven to work under
+the restricted grants.
+
+What is still open before G1:
+
+- **package 3** (§4): a read-only preflight, plus a direct-write count taken
+  twice, at least two clinic days apart;
+- backup qualification;
+- owner approvals (§7).
 
 Branch: `claude/production-schema-reconciliation`, from integration commit
-`6a635a5`. Nothing in this branch has touched production: no permission was
-revoked, no history was repaired, nothing was applied or deployed.
+`6a635a5`. Nothing has touched production: no permission was revoked, no
+history was repaired, nothing was applied or deployed.
 
-## 1. What G0 found and what each difference is
+## 1. Each production difference, as package 2 confirmed it
 
-Origins come from `git log --all` over 124 remote branches and every PR head.
-"Out-of-band" means the object exists in production but in no commit
-anywhere.
-
-| Difference | Origin | Kind | Action in this branch |
+| Difference | Origin | Kind | Action |
 | --- | --- | --- | --- |
-| History has 4 rows, none of the 64 expected | Production was built by pasting SQL into the editor, so nothing was recorded. The 4 rows came from the MCP `apply_migration` tool, under new timestamps. | Process drift. The rehearsal shows the 4 are the same SQL as repo files `0056`, `20261016071255`, `0062` and `0063`. R14 confirms this on production. | No-op ledger files under production's 4 versions keep those rows. `repair --status applied` records the 63 other repo versions as metadata only, and nothing is reverted. |
-| `authenticated` has INSERT and UPDATE on `patients` and `patient_documents`; 4 `*_clinical_*` write policies | Policies come from the April scaffold (`e62b178`). `20261016071633_restrict_direct_record_writes` removes them but was **never applied** in production. | **Missing security migration (P0).** A signed-in user can bypass the RPCs and their audit entries. | Apply `20261016071633` unchanged. The app does not depend on these grants: the production branch (`a0cf9ce`) writes only through security-definer RPCs (`onboard_patient`, `update_patient_bundle`, `reassign_patient_hospital`) and the service-role `mutate_patient_document`. R11 and R12 must confirm this on production. |
-| `roles_select_authenticated` policy | Out-of-band | Duplicate of `roles_read_authenticated` (`0059`): same SELECT to `authenticated` using `true` | `090000` drops it **only if** it has exactly that shape, otherwise stops. |
-| 25 function fingerprints differ | Functions pasted through the editor, older versions never upgraded, or edits outside the repo | Unknown per function until R01 runs on production. In the fixture: 23 same body, 1 formatting only (`set_updated_at`), 1 older version (`try_acquire_maintenance_lock`, `0023`). | `090200` changes a function only if its code matches a repository version; anything else stops it. |
-| `write_audit_entry` EXECUTE differs | Probably a grant to `PUBLIC`. Package 1 shows `PUBLIC` as `unknown (OID=0)`. | Security drift: anyone could write audit entries. | `090200` keeps only the grantees that appear in both production and the baseline, so `PUBLIC` is removed. |
-| 9 extra `patient_documents` columns, 4 constraints, nullable `compression_status` without a default, a different `patient_documents_compression_pending_idx` | Out-of-band. No branch or PR has them. They support upload optimisation and source retention. | **Intentional production capability.** It must be kept. | `090000` captures them in the repository: a no-op in production, creates them in a fresh build. Types and constraint lists are **PROVISIONAL** until R03 and R05 run. |
-| `file_number_reservations`: `seq` type, `reason` nullability, column order, forced RLS; `seq_positive` missing | The table was created out-of-band. `0042` later reconstructed it in the repo from how it was used, and its header asks for exactly this comparison. | Production is the original, so the repo copy is the one to correct. | `090000` makes a fresh build match production (`integer` seq, `reason not null`, forced RLS). It adds `seq_positive` as NOT VALID, then validates it, so a violating row stops it. Column order is accepted as is. |
-| `patients_identity_minor_guardrails` validation state and definition | Unknown; R09 shows production's definition and how many rows fail the repo version | Pending | `090000` validates the constraint only if its definition equals the repo's. If it differs, it stops and waits for a decision. |
-| `practice_settings.doctor_qualifications` default | Edited in the dashboard | Configuration; harmless | Accepted. Not changed. |
-| `patient-documents` bucket file size limit | Dashboard | May be needed for the upload optimisation | Accepted. Production's value is kept, pending owner confirmation (R10 shows the real sizes). |
+| History has 4 rows; the expected baseline has 64 | Production was built by pasting SQL into the editor, which records no history. The 4 rows came from the MCP `apply_migration` tool, under new timestamps. | Process drift. **R14: 4/4 SAME** as repo files `0056`, `20261016071255`, `0062` and `0063`. | Ledger no-op files under production's 4 versions keep those rows. `repair --status applied` records the 63 other repo versions as metadata only. Nothing is reverted. |
+| `authenticated` has INSERT, SELECT and UPDATE on `patients` and `patient_documents`; 4 clinical write policies for doctors and staff (R06, R07) | The scaffold (`e62b178`, April). The rollout plan in `f471dfc` (16 Oct) was: step 1, add the controlled operations (applied 18 Oct, 05:47 UTC); step 2, deploy the app (18 Oct, 06:08 UTC); step 3, apply `20261016071633_restrict_direct_record_writes`. **Step 3 was never done.** | **Missing security migration (P0).** | Apply `20261016071633` unchanged at G1. §2 shows the app no longer needs these grants. |
+| `roles_select_authenticated` | Out-of-band | R06: an exact duplicate of `roles_read_authenticated` | `090000` drops it, and only if it still has exactly that shape. |
+| 25 function fingerprints | Code pasted through the editor | R01: **all 25 `formatting_only`**. R02 returned nothing outside the repository. | `090200` re-applies the baseline bodies. The pre-check is now stricter than R01 (§3). |
+| `write_audit_entry` EXECUTE | Production revoked `authenticated` | R01: production is **stricter** (`audit_writer`, `service_role`). The baseline also granted `authenticated`. | Production's grant becomes the repository's: `authenticated` is revoked in every build and not restored. |
+| `search_path=public, pg_temp` on `lease_patient_document_for_compression`, `patient_document_compression_status_counts`, `rollback_patient_document_compression` and `swap_patient_document_to_compressed` | Set in production | Stricter than the baseline | Kept, and adopted in every build. `set_updated_at` has no setting in production or in the baseline, and stays that way. |
+| 9 `patient_documents` columns, 4 constraints, nullable `compression_status` with no default, a different pending-work index (R03) | Out-of-band. No branch or PR has them, and no database function reads them (R04). The values were written outside the repository: 289 browser-optimised (`browser-jpeg-q85-v1`), 107 compressed (`v1`), 417 source checks, 1 attributed source deletion. | **Production capability, preserved.** | `090000` captures the exact definitions in the repository: all 9 columns nullable with no default, `source_deleted_by` is `text`, the 4 constraints exactly as R03 reports them, and the index also excludes archived documents. In production it changes nothing, and every value is kept (§5, fingerprints). |
+| `file_number_reservations` (R08) | Created out-of-band; `0042` later reconstructed it in the repo from usage | Production is the original: `integer` seq, NOT NULL reason, RLS forced, 9 rows, all consumed, none with seq ≤ 0 | `090000` makes a fresh build match production and adds the missing `seq > 0` check (NOT VALID, then validated; no current row violates it). Column order stays different. |
+| `patients_identity_minor_guardrails` | — | R09: already validated in production; identical to the repository definition; all 1,741 rows pass | Validated in fresh builds. No change in production. |
+| `patient-documents` bucket limit | Dashboard | R10: 25 MiB. The largest object is 15.6 MB, and none exceeds the limit. MIME list identical. | Production's 25 MiB becomes the repository value. The app still enforces 10 MB after optimisation. The owner may direct otherwise. |
+| `practice_settings.doctor_qualifications` default | Dashboard | Configuration | Accepted. Not changed. |
 | Triggers, enums, views, sequences | — | Match | — |
 | pg_cron and pg_net available but not installed | — | As planned | Installed only at G5 |
-| 4,942 dead-lettered audit outbox events (9 Jun – 4 Aug 2026), 0 pending, 0 in the last 7 days | Historical | Investigated separately | **Untouched.** No migration reads or changes the outbox. R13 shows the counts and error classes without the payloads. The rehearsal fingerprints show the outbox is identical before and after. |
+| Audit outbox (R13): 4,942 dead letters (`circuit_open`, `non_transient`, `transient_exhausted`), 2,030 processed, none recent | Historical drain failures, June to August | The package's matching heuristic found no audit-log entries for the dead-letter groups, so the historical audit trail may be incomplete. | **Untouched** by every migration; the rehearsal proves the outbox is byte-identical before and after. Audit completeness is a separate investigation (B-25): nothing is replayed or deleted. |
 
-Platform noise (Supabase-owned grants and similar) is listed in
-`../prod-inspection/README.md` §3. It is not application drift.
+New uploads keep `compression_status` NULL, as in production today. The
+compression worker only picks up rows explicitly marked `pending`.
+`scripts/compress_patient_documents.ts` now reports NULL statuses instead of
+crashing on them.
 
-## 2. The reconciliation migrations
+## 2. Direct writes in production (R12) and why the revoke is safe
 
-Each file runs in a single transaction and follows converge-or-stop: it
-checks everything first and changes nothing if anything is unexpected.
+`pg_stat_statements` recorded 4,172 direct writes by `authenticated` since
+4 June 2026:
 
-| File | Does |
+- 2,112 document inserts;
+- 2,029 document renames (`original_filename` updates);
+- 29 document archives;
+- 2 patient updates.
+
+The statistics cannot date individual calls, so the evidence below comes
+from the code and the deployments.
+
+| Operation | Historical direct write | Replaced by (`f471dfc`, 16 Oct) |
+| --- | --- | --- |
+| Document upload | The finalize route inserted into `patient_documents` with the user's client | The service-only RPC `finalize_document_upload`, bound to a server-side upload intent |
+| Rename | The PATCH route updated `original_filename` | `mutate_patient_document` (`rename`) through the service client |
+| Document archive | The DELETE route updated `archived_at` | `mutate_patient_document` (`archive`) |
+| Patient archive and unarchive | The routes updated `patients.archived_at` directly | `set_patient_archive_state`. Demographics already used `update_patient_bundle` (June), and hospital reassignment already used `reassign_patient_hospital` (June); `f471dfc` only moved its audit write into the RPC. |
+
+Production deployments, from the GitHub deployment record, all 65 of them:
+
+- every deployment up to **7 Oct** (`f227423`) carried the direct writes;
+- every deployment from **18 Oct** (`7466018`) onward contains `f471dfc`,
+  including the current one, **`a0cf9ce`** (30 Nov). That covers 8
+  deployments, and no older commit was redeployed.
+
+In `a0cf9ce`, no code path writes `patients` or `patient_documents` through
+a user's client. The operator scripts use the service key.
+
+Rehearsed under the restricted grants (`20261016071633` applied), on a full
+local stack with real Storage, a browser and synthetic data:
+
+| App | Result |
 | --- | --- |
-| `20260629072505_…`, `20261018054719_…`, `20261018054722_…`, `20261018054726_…` | Ledger only (`select 1`). Keep production's 4 recorded rows meaningful. |
-| `20261016071633_restrict_direct_record_writes` (existing) | Revokes direct writes and drops the 4 clinical write policies. |
-| `20261206090000_reconcile_production_drift` | Document columns and constraints, `compression_status`, the index, reservations, the minor guardrail, the duplicate roles policy. Stops with `production drift reconciliation stopped, nothing changed: …`. |
-| `20261206090200_reconcile_drifted_functions` | Generated by `scripts/reconciliation/generate-function-reconciliation.mjs` from a local baseline build. See the function policy below. Stops with `function reconciliation stopped, nothing changed: …`. |
+| **`a0cf9ce`, the app in production now**, on the fully migrated database. This is the state between G1 and G2. | **20/20 pass**: registration; document upload, rename and archive; demographics edit; patient archive and unarchive; each audited, drained into the hash chain, and the chain verifies. Direct Data API insert, rename, archive and patient update are each refused (`403`, `42501`) with no data change. Evidence: `../acceptance/evidence/production-app/`. |
+| The release candidate (this branch) | **58/58 pass**, including the same 6 protected-write checks (`../acceptance/`) |
 
-Function policy in `090200`:
+The remaining proof has to come from production itself. **P01** in package
+3 counts the direct writes again: the `authenticated` calls must not grow
+over at least two clinic days. If they grow, something outside this
+repository is still writing directly. Find it before G1.
 
-1. **Pre-check.** For each of the 25 functions: it exists; its normalised
-   code equals some repository version; its security mode and owner equal
-   the baseline.
-2. **Apply.** Re-apply the baseline definition.
-3. **Settings.** Keep the stricter one: production's if the baseline sets
-   none, the baseline's if production sets none, and stop on a conflict.
-   For example, `set_updated_at` keeps production's `search_path=''`.
-4. **EXECUTE.** Grant only to roles that hold it in both production and the
-   baseline.
-5. **Post-check.** Every function body equals the baseline.
+## 3. The reconciliation migrations
 
-The release migration `native_referrals` redefines
-`documents_pending_backup(_count)`. If production's version of either
-function differs from every repository version (for example, because it
-reads `source_retention_status`), `090200` stops before the release could
-overwrite it.
+Each runs in one transaction: check everything, then change, or stop and
+change nothing.
 
-Tests: `supabase/tests/production_reconciliation.test.sql` (33 checks), and
-`protected_record_writes.test.sql` for the write boundary.
+| File | On production it will |
+| --- | --- |
+| 4 ledger files (`20260629072505_…`, `20261018054719_…`, `20261018054722_…`, `20261018054726_…`) | Nothing (`select 1`). They keep the 4 recorded rows meaningful. |
+| `20261016071633_restrict_direct_record_writes` (existing) | Revoke direct INSERT, UPDATE and DELETE (including column grants). Drop the 4 clinical write policies. |
+| `20261206090000_reconcile_production_drift` | Make exactly 3 changes, as the rehearsal shows: add `file_number_reservations_seq_positive`, validate it, and drop `roles_select_authenticated`. Every other item already matches. |
+| `20261206090200_reconcile_drifted_functions` (generated) | Re-create the 25 functions with the baseline bodies. Owners, security modes, settings and EXECUTE grants stay as production has them. |
 
-## 3. Package 2: read-only SQL to run through ChatGPT's Supabase connection
+`090200` will not replace code it cannot prove equivalent. Its pre-check
+needs both of these for each function:
 
-File: [`inspection-2.sql`](inspection-2.sql) on branch
-`claude/production-schema-reconciliation`
-(`https://github.com/KingsmanRon/DTM-INC/blob/claude/production-schema-reconciliation/docs/release/reconciliation/inspection-2.sql`).
+- the code matches the baseline ignoring only comments and whitespace
+  between tokens, with letter case counting;
+- every string literal is identical.
 
-It returns catalog metadata, function source code and counts only. It
-returns no patient row, name, ID number, phone number, clinical text,
-document name, storage key, audit payload or secret value. Every block is a
-single `SELECT`.
+This is stricter than R01's lowercase comparison, which would have missed,
+for example, `"T"` becoming `"t"` inside `audit_iso8601_utc`'s `to_char`
+format. That change alters every audit timestamp. The rehearsal makes
+exactly that change and shows `090200` stops.
 
-1. In ChatGPT, use the Supabase connection on the **production** project.
-   Turn on read-only mode if the connector offers it.
-2. Give it this instruction:
+What this still cannot detect: whitespace inside nested dollar-quoted
+strings, or code inside comments. Neither changes behaviour.
 
-   > Run each block of this file that starts with `-- R00` … `-- R14`, one
-   > block per `execute_sql` call, in order, exactly as written. Do not run
-   > the `begin`, `set local` or `commit` lines. Do not change, combine or
-   > add any SQL, and run nothing else. For each block, return the `rows`
-   > value unedited as a JSON file named after its `q` value
-   > (`r00_session.json`, `r01_function_classification.json`, …). If a
-   > block errors, return the error text and continue with the next block.
+`scripts/reconciliation/generate-function-reconciliation.mjs` produces
+`090200` and package 3's P02 from a baseline build. The rehearsal fails if
+either committed file is stale.
 
-3. Check before sharing:
-   - **R02** contains the source of functions that are not in the
-     repository. If any of it contains a literal key or password, redact
-     the value before you pass it on.
-   - **R12** reads `pg_stat_statements`, which stores normalised statements
-     with no literal values. If the extension is absent, R12 returns an
-     empty result.
-4. Bring the files back to this session, or commit them under
-   `docs/release/reconciliation/production/`.
+## 4. Package 3: read-only, for ChatGPT's Supabase connection
 
-What happens with the results:
+File: [`inspection-3.sql`](inspection-3.sql)
+(`https://github.com/KingsmanRon/DTM-INC/blob/claude/production-schema-reconciliation/docs/release/reconciliation/inspection-3.sql`).
+It contains three single `SELECT` statements and returns metadata and counts
+only: no patient data, no secrets.
 
-- `node scripts/reconciliation/compare-recorded-migrations.mjs r14_migration_history.json`
-  must show the 4 recorded rows as SAME.
-- R01 classifies every function. A function marked `not_in_repository`,
-  or one whose attributes differ beyond `config` and `execute`, needs a
-  decision: either its production source is added to the repository as a
-  new version (then `090200` is regenerated), or the owner approves
-  replacing it.
-- R03 and R05 replace the PROVISIONAL column types, defaults and constraint
-  definitions in `090000` and in
-  `rehearsal/production-shape.sql`. R04 shows what writes those columns.
-- R08, R09 and R10 settle the reservations table, the guardrail and the
-  bucket limit.
-- R11 and R12 confirm that nothing writes `patients` or
-  `patient_documents` directly before the revoke.
-- R13 opens the separate dead-letter investigation.
+Give ChatGPT this instruction, together with the file:
 
-Then re-run the rehearsal:
+> Using the Supabase connection to the DTM production project (read-only
+> mode if offered), run the blocks that start with `-- P00`, `-- P02` and
+> `-- P01`, one `execute_sql` call each, exactly as written. Do not run the
+> `begin`, `set local` or `commit` lines. Do not change or add any SQL. Return
+> each result's `rows` value unedited, as `p00_preflight.json`,
+> `p02_function_code.json` and `p01_direct_writes_<today's date>.json`. After
+> at least two clinic days, run `-- P01` again and return it as
+> `p01_direct_writes_<that date>.json`.
 
-```bash
-scripts/reconciliation/rehearse-reconciliation.sh
-```
+What each result needs to show:
 
-## 4. Rehearsal (synthetic data only)
+- **P00:** all 24 rows `"ok": true`. Any `false` row means `090000` would
+  stop, and its `actual` shows why.
+- **P02:** all 25 rows `"ok": true`. Any `false` row is a function that
+  differs from the repository in letter case or a string literal. Review it
+  before G1.
+- **P01:** for role `authenticated`, every statement's `calls` is the same in
+  both runs.
 
-`scripts/reconciliation/rehearse-reconciliation.sh` builds production as G0
-describes it. The fixture `rehearsal/production-shape.sql` simulates every
-difference, and its values are ASSUMED. The script then runs the full
-sequence. Evidence: `rehearsal/evidence/`. Last run: exit 0.
+## 5. Rehearsal and qualification (synthetic data only)
+
+`scripts/reconciliation/rehearse-reconciliation.sh` builds production's exact
+shape from package 2 (`rehearsal/production-shape.sql`): the status mix
+scaled from R05, 9 consumed reservations, 4,942 dead letters, 2,030
+processed events, and the production function attributes. It then runs the
+whole sequence. Evidence: `rehearsal/evidence/`. Last run: exit 0.
 
 | Check | Result |
 | --- | --- |
-| G0 comparison on the fixture | Reproduces the write grants, the extra policies and the document columns |
-| Package 2 on the fixture | 23 same body, 1 formatting only, 1 older version; the 4 history rows SAME |
-| Stop tests | An unknown function body stops `090200`; a changed constraint stops `090000`; nothing changed in either case |
-| Dry run | Exactly the 9 versions below, in order |
-| Preserved data | Fingerprints identical before and after: 1,790 patients, 597 documents including the production-only columns, audit log, 4,942 outbox events, reservations, consent, clinical notes, patient referrals |
-| Security after | `authenticated` has SELECT only on `patients` and `patient_documents`. 0 clinical write policies. `roles` policy is `roles_read_authenticated` only. `write_audit_entry` not granted to `PUBLIC`. `seq_positive` and guardrail validated |
+| Package 2 on the fixture | Reproduces production: R01 25 `formatting_only` (4 config, 1 execute), R02 empty, R14 4/4 SAME |
+| Package 3 on the fixture | P00 24/24 ok. P02 25/25 match. |
+| Stop tests | Each of these stops its migration, and nothing changes: unknown function code; a literal change the lowercase comparison misses; a different constraint |
+| What changes on the production shape (`migration-notices.txt`) | `090000`: exactly the 3 changes above. `090200`: 25 bodies re-created. |
+| Dry run | Exactly the 9 versions in §6 |
+| Data preserved | Fingerprints identical before and after: patients, documents including all 9 production-only columns, the audit log, the outbox, reservations, consent, clinical notes, patient referrals |
+| Security after | `authenticated` has SELECT only; 0 clinical write policies; `roles_read_authenticated` only; `write_audit_entry` granted to `audit_writer` and `service_role` only; 4 compression functions keep `search_path`; 25/25 functions at repository code; bucket at 25 MiB; `seq > 0` and the guardrail validated |
 | Off switches | `sms_enabled` and `birthday_enabled` both false; doctors without MFA: 0 |
-| pgTAP on the reconciled database | 324 PASS |
-| Restore from the pre-push dump | Identical |
-| Clean build, full pgTAP (10 files) | 375 PASS |
-| Clean build compared with the reconciled database | Only the accepted differences: reservation column order, `practice_settings` default, `set_updated_at` search_path (production's stricter value kept), bucket limit |
+| pgTAP | 339 pass on the reconciled data-bearing database; 390 pass on a clean build (10 files) |
+| Restore from the pre-change dump | Identical |
+| Clean build compared with reconciled production | Only the accepted differences: reservation column order and the `practice_settings` default |
 
-Branch-wide qualification:
+Branch-wide gates:
 
 - typecheck, script typecheck, 346 unit tests, lint (0 errors), build,
-  zod differential and canonical function check all pass;
-- browser acceptance passes 52 of 52 (`../acceptance/`): doctor TOTP is
-  required, staff MFA is optional, and the role denials and audit chain
-  hold.
+  zod differential and the canonical function check all pass;
+- `npm audit`: 0 vulnerabilities, including dev dependencies;
+- browser acceptance: 58/58 for the release candidate and 20/20 for the
+  production app (§2).
 
-`node scripts/check-canonical-functions.mjs --update` rewrote 9 `supabase/functions/*.sql`
-snapshots in `pg_get_functiondef` form. Their bodies are unchanged.
+MFA is unchanged: doctors must use it, and staff MFA stays optional (both are
+tested in acceptance).
 
-The MFA policy is unchanged: doctors must use MFA, and staff MFA stays
-optional.
+## 6. Revised G1 sequence
 
-## 5. Revised G1 sequence
+Replaces `../06-deployment-runbook.md` G1 steps 3–6.
 
-Replaces `../06-deployment-runbook.md` G1 steps 3–6. Pre-conditions:
+Pre-conditions:
 
-- package 2 is captured and every decision in §3 is made;
-- the rehearsal is re-run with no ASSUMED value left;
-- G0 package 1 and R01 are re-run on the morning and show no new drift;
+- package 3 results meet §4;
 - the backup position is recorded and the pre-migration dumps are taken
   (G1 steps 1–2);
-- the owner has approved G1.
+- blockers B-02 to B-04 are closed;
+- the owner has approved G1 in writing.
 
-1. Repair the history (metadata only). This marks the 63 repository versions
-   production already contains as applied. It keeps the 4 recorded rows and
-   marks nothing reverted.
+On the morning of G1, re-run package 1, P00 and P02: no new drift.
+
+1. Repair the history (metadata only; the 4 recorded rows are kept):
    ```bash
    PENDING="20261016071633 20261206090000 20261206090200 20261207090000 20261207090100 20261208090000 20261208090100 20261208090200 20261208090300"; RECORDED="20260629072505 20261018054719 20261018054722 20261018054726"; VERSIONS=$(ls supabase/migrations/*.sql | xargs -n1 basename | cut -d_ -f1 | sort -u | grep -vxF -f <(printf '%s\n' $PENDING $RECORDED) | tr '\n' ' '); echo "$VERSIONS" | wc -w
    ```
@@ -181,8 +200,7 @@ Replaces `../06-deployment-runbook.md` G1 steps 3–6. Pre-conditions:
    ```bash
    npx -y supabase@3.5.0 migration repair --remote --status applied $VERSIONS
    ```
-2. Dry run. `--include-all` is needed because `20261016071633` sorts below
-   production's newest recorded version.
+2. Dry run:
    ```bash
    npx -y supabase@3.5.0 db push --remote --include-all --skip-vault --dry-run
    ```
@@ -201,29 +219,33 @@ Replaces `../06-deployment-runbook.md` G1 steps 3–6. Pre-conditions:
    ```bash
    npx -y supabase@3.5.0 db push --remote --include-all --skip-vault
    ```
-   Each file is atomic, and the push stops at the first file that fails.
-   - If `090000` or `090200` stops, the database stays consistent and the
-     current app keeps working: it already writes only through RPCs. Capture
-     the message, stop, and re-run package 2.
+   Each file is atomic, and the push stops at the first failure.
+   - If `090000` or `090200` stops, the database stays consistent, and
+     `a0cf9ce` keeps working: it was rehearsed under the restricted grants.
+     Record the message and stop.
 4. Verify (read-only):
    - the probe and package 1;
-   - compare with `expected/after-reconciliation.tsv`, regenerated from the
-     re-run rehearsal;
-   - the runbook 08 §2 "after" queries.
-5. G2 is unchanged: the app, then the post-deploy SQL
+   - compare with `expected/after-reconciliation.tsv`; expect only the two
+     accepted differences;
+   - package 3 P00 shows the roles row and the seq check as now reconciled;
+   - the runbook 08 §2 "after" queries;
+   - one real document rename and one demographic edit by staff in the
+     production app.
+5. G2 is unchanged: the app, then
    `supabase/post-deploy/20261208090400_withdraw_access_reception_actions.sql`.
 
-## 6. Gate decision
+## 7. Gate decision
 
 | Gate | Status | Closes when |
 | --- | --- | --- |
-| G0 | **Done: NO-GO, drift found.** Package 2 (G0b) not yet run | Package 2 results captured (§3) |
-| G1 | **NO-GO** | Package 2 decisions made, PROVISIONAL values replaced, rehearsal re-run green, R11/R12 show no direct writes, backup blockers B-02 to B-04 closed, owner approval (B-07) |
-| G2 | **NO-GO** | G1 complete, plus the existing G2 conditions in `../08-blocker-register.md` |
+| G0 | **Done.** Packages 1 and 2 have run; the drift is classified. | — |
+| Reconciliation | **Built and rehearsed** on production's exact shape | Package 3: P00 24/24, P02 25/25, and P01 unchanged over two or more clinic days (B-01, B-21, B-23) |
+| G1 | **NO-GO** | Package 3 as above; backup position and dumps (B-02, B-03, B-04); owner approval (B-07) |
+| G2 | **NO-GO** | G1 complete, plus the G2 conditions in `../08-blocker-register.md` |
 
 Passing tests do not mean production is ready. They show the procedure works
-on the shape G0 described. Only package 2 shows whether production actually
-has that shape.
+on the shape packages 1 and 2 describe. Package 3 checks the remaining
+assumptions on production itself.
 
 Backups: the ledger records 2,951 active backed-up objects and 107 removed
 originals, and the latest successful run was 9 December 2026 at 03:41 SAST.

@@ -1,7 +1,7 @@
 info q00_session  (1)
      ~ changed  session :: ran_at
          expected "2026-12-09 01:42:06.618842+00"
-         actual   "2026-12-09 05:28:24.30582+00"
+         actual   "2026-12-09 06:02:37.605042+00"
 DIFF q01_migration_history  (68)
      - missing  0001
      - missing  0002
@@ -78,13 +78,13 @@ DIFF q03_tables  (3)
          actual   true
      ~ changed  public.file_number_reservations :: columns_md5
          expected "b1c98d3f22f543d0eb3500fcc1fc6c94"
-         actual   "f047b68276d85d307f1735a71ce76930"
+         actual   "00abc70da7c42ddb6b9f17f3817277e0"
      ~ changed  public.patient_documents :: columns
          expected 25
          actual   34
      ~ changed  public.patient_documents :: columns_md5
          expected "b1825c6ca128bbb423a4fdac75bccae0"
-         actual   "b06d6eab1a02a650ef8f655755bef6be"
+         actual   "c13494c017d7f97d39a3ddaa407c63f7"
      ~ changed  public.practice_settings :: columns_md5
          expected "6759016bb5752e88423fb71c4b4a6b4b"
          actual   "2a6f5ee4d0f0bd3c9e868db16b87a7a2"
@@ -104,18 +104,15 @@ DIFF q04_columns  (16)
      ~ changed  file_number_reservations.reason :: not_null
          expected false
          actual   true
-     ~ changed  file_number_reservations.reason :: position
-         expected 4
-         actual   7
      ~ changed  file_number_reservations.consumed_at :: position
          expected 5
-         actual   4
+         actual   6
      ~ changed  file_number_reservations.consumed_by :: position
          expected 6
-         actual   5
+         actual   7
      ~ changed  file_number_reservations.created_at :: position
          expected 7
-         actual   6
+         actual   5
      ~ changed  patient_documents.compression_status :: default
          expected "'pending'::text"
          actual   null
@@ -140,7 +137,7 @@ DIFF q05_constraints  (6)
 DIFF q06_indexes  (1)
      ~ changed  public.patient_documents_compression_pending_idx :: definition
          expected "CREATE INDEX patient_documents_compression_pending_idx ON public.patient_documents USING btree (uploaded_at) WHERE (compression_status = ANY (ARRAY['pending'::text, 'failed'::text, 'in_progress'::text, 'uploaded'::text, 'verified'::text]))"
-         actual   "CREATE INDEX patient_documents_compression_pending_idx ON public.patient_documents USING btree (uploaded_at) WHERE ((compression_status IS NULL) OR (compression_status = ANY (ARRAY['pending'::text, 'failed'::text, 'in_progress'::text, 'uploaded'::text, 'verified'::text])))"
+         actual   "CREATE INDEX patient_documents_compression_pending_idx ON public.patient_documents USING btree (uploaded_at) WHERE ((archived_at IS NULL) AND (compression_status = ANY (ARRAY['pending'::text, 'failed'::text, 'in_progress'::text, 'uploaded'::text, 'verified'::text])))"
 DIFF q07_policies  (5)
      + extra    public.patient_documents.patient_documents_clinical_insert
      + extra    public.patient_documents.patient_documents_clinical_update
@@ -154,25 +151,172 @@ DIFF q08_table_privileges  (2)
      ~ changed  public.patients authenticated :: privileges
          expected "SELECT"
          actual   "INSERT,SELECT,UPDATE"
-DIFF q09_functions  (3)
-     ~ changed  set_updated_at() :: config
+DIFF q09_functions  (25)
+     ~ changed  allocate_file_number(p_year integer, p_prefix text) :: body_md5
+         expected "f9be45d897591167a2db728bcec5b929"
+         actual   "b3048c729ce085c9b8d8f84d8e1b61fa"
+     ~ changed  allocate_file_number(p_year integer, p_prefix text) :: definition_md5
+         expected "b94c65d4561726ff7e2c37f2380d45dc"
+         actual   "299550420df59a68bf2b7862778d4a25"
+     ~ changed  audit_canonical_json(p_value jsonb) :: body_md5
+         expected "6842952c9c8abf9cbe13bf0c3bca18dc"
+         actual   "10ed3c494933ffbd87cb2f826037730d"
+     ~ changed  audit_canonical_json(p_value jsonb) :: definition_md5
+         expected "ab47b782e91c6719c092e203b97c65b4"
+         actual   "4b22cf42b2e7cbf3bd19e8bc34ff9c9f"
+     ~ changed  audit_iso8601_utc(p_value timestamp with time zone) :: body_md5
+         expected "3a8b4accf76804e972cbfa00233a81b9"
+         actual   "56c2fa4adce67ef64fa3ae033bd6cc4c"
+     ~ changed  audit_iso8601_utc(p_value timestamp with time zone) :: definition_md5
+         expected "ad435d7571203fcc675d22c6c855b7b7"
+         actual   "30206922c243639868f683a4c1fa1e78"
+     ~ changed  create_app_secret(p_name text, p_value text, p_description text) :: body_md5
+         expected "96a7fa3851c5cde92cb3c3264fbfb57b"
+         actual   "2d3f620350b2c18cc28c518cb770802a"
+     ~ changed  create_app_secret(p_name text, p_value text, p_description text) :: definition_md5
+         expected "69f9a83e089f4ca9f4d94715e0d5660d"
+         actual   "847143b893817d12bc712ecb2ee39f4c"
+     ~ changed  current_app_role() :: body_md5
+         expected "f9f4ee7163c0ad94eaf48f1425b8c22b"
+         actual   "1a978dfbb0c4a03068f5f5c7ddbc8e4d"
+     ~ changed  current_app_role() :: definition_md5
+         expected "f350c436dffd2b7e5c7ca0b8d69326d9"
+         actual   "9a0f40c00bc3d80af514e8a22fd83007"
+     ~ changed  documents_pending_backup(p_limit integer) :: body_md5
+         expected "eb386b752b9a874ee268b0c65ca3433c"
+         actual   "9d1ec1f2664549c2b75abc32e627c292"
+     ~ changed  documents_pending_backup(p_limit integer) :: definition_md5
+         expected "6de2510b25ed18d0597d28fc4828c315"
+         actual   "9320bab218c3903d6389dc0a16af36eb"
+     ~ changed  documents_pending_backup_count() :: body_md5
+         expected "6473e15e2a997661468f5a89a4181017"
+         actual   "c3d38f5166e6ebb43b31433fb49c0c7a"
+     ~ changed  documents_pending_backup_count() :: definition_md5
+         expected "c09de8a44e91c87ffa1375d8272f5652"
+         actual   "d3830a34c6bd068b83e873e4f0b4a276"
+     ~ changed  enforce_clinical_note_author_is_doctor() :: body_md5
+         expected "69bfeba9bd0bebfbc8e018602a3ef8a7"
+         actual   "a66ec54e08f59c14bdc6e6c7bbb01ace"
+     ~ changed  enforce_clinical_note_author_is_doctor() :: definition_md5
+         expected "bb04492ced5360d1d9a150d7ee03c560"
+         actual   "15e56b72b27e34ce9d37534745ba85dc"
+     ~ changed  get_my_app_profile() :: body_md5
+         expected "176abb1741eb307533c3923aacd0bef7"
+         actual   "37d8b3b14a1eed97b92e2977f74de5f4"
+     ~ changed  get_my_app_profile() :: definition_md5
+         expected "83e6f1bd81a6ee838b66f6beeb43d8ea"
+         actual   "6db8922ea361fc3fe8ddbeab48308e12"
+     ~ changed  lease_patient_document_for_compression(p_id uuid) :: config
          expected null
-         actual   ["search_path=\"\""]
+         actual   ["search_path=public, pg_temp"]
+     ~ changed  lease_patient_document_for_compression(p_id uuid) :: body_md5
+         expected "0c05d1c7dec5ac36b00ade145329930f"
+         actual   "2ecc3a7ad74c1d7a878c0a05a8b05a2d"
+     ~ changed  lease_patient_document_for_compression(p_id uuid) :: definition_md5
+         expected "5ac8474f9a1cd371fa1053b8ba2511d9"
+         actual   "ca7f83372513204928d2117b8ddcc499"
+     ~ changed  onboard_patient(p_actor_user_id uuid, p_section_a jsonb, p_section_b jsonb, p_section_c jsonb, p_section_d jsonb, p_section_e jsonb, p_dependants jsonb, p_consent jsonb) :: body_md5
+         expected "0d511a3f71cc49b4cf708e30ae26f6ff"
+         actual   "0398b20d571c8a2f90590eeca3c466e0"
+     ~ changed  onboard_patient(p_actor_user_id uuid, p_section_a jsonb, p_section_b jsonb, p_section_c jsonb, p_section_d jsonb, p_section_e jsonb, p_dependants jsonb, p_consent jsonb) :: definition_md5
+         expected "73e6684f608d44780f694c06e326a374"
+         actual   "8c399d43fca6b89a9c2c3dd771183fc5"
+     ~ changed  patient_document_compression_status_counts() :: config
+         expected null
+         actual   ["search_path=public, pg_temp"]
+     ~ changed  patient_document_compression_status_counts() :: body_md5
+         expected "1b2c20e12f8eda1d8297b51f12021de2"
+         actual   "383eb3ff2bb204919739070f2cd8d07d"
+     ~ changed  patient_document_compression_status_counts() :: definition_md5
+         expected "e2e9a4056cd89531229747a63a0ec702"
+         actual   "59ad69e76fbb1d7234719ae97c2cf2f5"
+     ~ changed  prevent_consent_record_mutation() :: body_md5
+         expected "0203f60f426e3cc5134417ef6542751e"
+         actual   "88ebf3547db33d976f91c19a382674f4"
+     ~ changed  prevent_consent_record_mutation() :: definition_md5
+         expected "15112664cde6261066e3d97d1794808d"
+         actual   "a7d29ae069a9c62f471db1d0e4f58614"
+     ~ changed  prevent_finalised_clinical_note_mutation() :: body_md5
+         expected "8ac2a9455575afcc6ae655e3ac9abff9"
+         actual   "1b8eb6aaff115b7807fa50996be09756"
+     ~ changed  prevent_finalised_clinical_note_mutation() :: definition_md5
+         expected "6d2f8f464cfc1aacb49da3601d0d321f"
+         actual   "8525e7666c1f06768a2746bdbf96ab26"
+     ~ changed  read_app_secret(p_name text) :: body_md5
+         expected "bbe3e671eae86a9cee8b294e34e0285b"
+         actual   "5f840e0773b944ed19f7fcdd5918b51e"
+     ~ changed  read_app_secret(p_name text) :: definition_md5
+         expected "4fb4247e9f8e350750db06c09cf1346d"
+         actual   "7619c455af5fd8aaa8ff1f9544e8ae80"
+     ~ changed  release_maintenance_lock(p_name text) :: body_md5
+         expected "5fdf9aed367f94904f1edea1af0d31ff"
+         actual   "ee09b49bb6c32bddb6a46dfcb602aa97"
+     ~ changed  release_maintenance_lock(p_name text) :: definition_md5
+         expected "7b62e6f41e78116fbfa3cb97b543c79f"
+         actual   "237c03ebd7378226852b0bc2f1c8472b"
+     ~ changed  rollback_patient_document_compression(p_id uuid, p_expected_compressed_key text) :: config
+         expected null
+         actual   ["search_path=public, pg_temp"]
+     ~ changed  rollback_patient_document_compression(p_id uuid, p_expected_compressed_key text) :: body_md5
+         expected "7bcc5562991c5c0433cdd5b8fd84523c"
+         actual   "51064a0af16ea1e9e0ffd4892981f187"
+     ~ changed  rollback_patient_document_compression(p_id uuid, p_expected_compressed_key text) :: definition_md5
+         expected "53bff06b02c5f56ec68717d129dcb7d6"
+         actual   "7af7566bcb7e2559335bd4b37b209c7c"
      ~ changed  set_updated_at() :: body_md5
          expected "7eb7a124693fea28124edfd2e7860d87"
-         actual   "1c62c50a8ef4c897c7dcd52d2510e2e0"
+         actual   "1533363a1c4562b81b74a2ed0dfc5656"
      ~ changed  set_updated_at() :: definition_md5
          expected "c255ed84a8d9fe37ddfed5c1bb2e890b"
-         actual   "b79009838f3e87eca8f928349c5e96fe"
+         actual   "fa418b0d2f30e4425898c27c55439bdc"
+     ~ changed  stage_billing_export_items(p_actor_user_id uuid, p_hospital text, p_export_month date, p_patient_ids uuid[]) :: body_md5
+         expected "284be3a45a2b53221b2008df174d8198"
+         actual   "3620bf92fa0fbcfa79cd28b0eff2cc75"
+     ~ changed  stage_billing_export_items(p_actor_user_id uuid, p_hospital text, p_export_month date, p_patient_ids uuid[]) :: definition_md5
+         expected "0941bb136def9c3f67558ac57084b76b"
+         actual   "064bc7eb02b2cc0f8c73a06864627896"
+     ~ changed  swap_patient_document_to_compressed(p_id uuid, p_expected_old_key text, p_original_hash text, p_original_mime text, p_compressed_path text, p_compressed_size bigint, p_compressed_hash text, p_final_quality integer) :: config
+         expected null
+         actual   ["search_path=public, pg_temp"]
+     ~ changed  swap_patient_document_to_compressed(p_id uuid, p_expected_old_key text, p_original_hash text, p_original_mime text, p_compressed_path text, p_compressed_size bigint, p_compressed_hash text, p_final_quality integer) :: body_md5
+         expected "32fcf4e8ebf7f48352bfcbca2ae0aabf"
+         actual   "6c96e5fb9cdb5eaa184eca3ce4686308"
+     ~ changed  swap_patient_document_to_compressed(p_id uuid, p_expected_old_key text, p_original_hash text, p_original_mime text, p_compressed_path text, p_compressed_size bigint, p_compressed_hash text, p_final_quality integer) :: definition_md5
+         expected "d32f8aff2e46adc2ef003479308a5ea9"
+         actual   "40f6185196e35c718e2424c65d96906a"
      ~ changed  try_acquire_maintenance_lock(p_name text, p_ttl_seconds integer) :: body_md5
          expected "68e7bf2f1058cb07abfc77a1a0162c6b"
-         actual   "746e7a00e3411fa17eedb2301c8546e4"
+         actual   "d28fcb6ce3ef389cf2e981e0012b72fb"
      ~ changed  try_acquire_maintenance_lock(p_name text, p_ttl_seconds integer) :: definition_md5
          expected "3645e2b2de9a3a1bc11e5c950e40a635"
-         actual   "19ec80bf9ed2e121dbe4d78d7d6ba649"
+         actual   "236fa1f08774026d5d7a332e7d0a01c5"
+     ~ changed  update_app_secret(p_name text, p_value text, p_description text) :: body_md5
+         expected "1dfc19158ce46f64f33e9c1a8465550c"
+         actual   "9435c454f6caa439f215deb525b5465d"
+     ~ changed  update_app_secret(p_name text, p_value text, p_description text) :: definition_md5
+         expected "7ba8da903152c471c29fc4f7ff7b2e02"
+         actual   "1e342aef2f06e68570c909d82bf9f3d8"
+     ~ changed  void_clinical_note(p_note_id uuid, p_reason text) :: body_md5
+         expected "12fcf205d0e3322d5d8143f87c6059d7"
+         actual   "287aefae1fd6daedbf5a91afae7d4dff"
+     ~ changed  void_clinical_note(p_note_id uuid, p_reason text) :: definition_md5
+         expected "ec5b56345e9ca1a9b4164a99df8b2309"
+         actual   "cf275be01ed503ba2eff24b1659d29e6"
      ~ changed  write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone) :: execute
          expected "audit_writer,authenticated,service_role"
-         actual   "audit_writer,authenticated,service_role,unknown (OID=0)"
+         actual   "audit_writer,service_role"
+     ~ changed  write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone) :: body_md5
+         expected "46c9ecd19c9b8bad94604df7a005a63d"
+         actual   "99e582a47ebccd156282c515feddfafc"
+     ~ changed  write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone) :: definition_md5
+         expected "780866728c1d422a2cf96cf093341946"
+         actual   "e4e1357c0c8c5a7f02adb4ec447f2dce"
+     ~ changed  write_audit_entry_atomic(p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id text, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone) :: body_md5
+         expected "1967fa1e2a2d4320b7a2f4a23ccf654d"
+         actual   "33f73fd7b21297345ed79f55bb9741a0"
+     ~ changed  write_audit_entry_atomic(p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id text, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone) :: definition_md5
+         expected "f022df64783775df27ef7bcb89004092"
+         actual   "24e6dfc66189704930dd68575846658e"
 same q10_triggers
 same q11_types
 same q12_views_sequences
@@ -180,18 +324,21 @@ same q13_roles
 DIFF q14_storage  (1)
      ~ changed  bucket patient-documents :: file_size_limit
          expected 10485760
-         actual   52428800
-info q15_counts  (2)
+         actual   26214400
+info q15_counts  (3)
+     ~ changed  patient_documents :: v
+         expected {"total":597,"archived":0,"with_original":0,"object_deleted":0}
+         actual   {"total":597,"archived":0,"with_original":21,"object_deleted":0}
      ~ changed  audit_logs :: v
          expected {"total":71,"newest":"2026-12-09 01:42:06.530809+00"}
-         actual   {"total":71,"newest":"2026-12-09 05:28:23.319828+00"}
+         actual   {"total":71,"newest":"2026-12-09 06:02:36.759192+00"}
      ~ changed  audit_log_outbox :: v
          expected {"unprocessed":0,"dead_lettered":0}
          actual   {"unprocessed":0,"dead_lettered":4942}
 same q16_cron_vault
 DIFF q17_exposure  (1)
-     ~ changed  anon EXECUTE (public application functions) :: v
-         expected []
-         actual   ["write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone)"]
+     ~ changed  authenticated EXECUTE SECURITY DEFINER :: v
+         expected ["accept_access_referral(p_inbox_id uuid, p_patient_id uuid, p_referrer_type referrer_type)","allocate_file_number(p_year integer, p_prefix text)","current_app_role()","decline_access_referral(p_inbox_id uuid, p_reason text)","get_my_app_profile()","onboard_patient(p_actor_user_id uuid, p_section_a jsonb, p_section_b jsonb, p_section_c jsonb, p_section_d jsonb, p_section_e jsonb, p_dependants jsonb, p_consent jsonb)","reassign_patient_hospital(p_patient_id uuid, p_new_hospital text, p_reason text, p_ip_address inet, p_user_agent text)","stage_billing_export_items(p_actor_user_id uuid, p_hospital text, p_export_month date, p_patient_ids uuid[])","update_patient_bundle(p_patient_id uuid, p_patient jsonb, p_responsible jsonb, p_medical_aid jsonb, p_contact jsonb, p_referral jsonb, p_ip_address inet, p_user_agent text)","write_audit_entry(p_expected_prev_hash text, p_entry_hash text, p_actor_user_id uuid, p_actor_role role_name, p_action audit_action, p_entity_type text, p_entity_id uuid, p_patient_id uuid, p_metadata_json jsonb, p_ip_address inet, p_user_agent text, p_created_at timestamp with time zone)"]
+         actual   ["accept_access_referral(p_inbox_id uuid, p_patient_id uuid, p_referrer_type referrer_type)","allocate_file_number(p_year integer, p_prefix text)","current_app_role()","decline_access_referral(p_inbox_id uuid, p_reason text)","get_my_app_profile()","onboard_patient(p_actor_user_id uuid, p_section_a jsonb, p_section_b jsonb, p_section_c jsonb, p_section_d jsonb, p_section_e jsonb, p_dependants jsonb, p_consent jsonb)","reassign_patient_hospital(p_patient_id uuid, p_new_hospital text, p_reason text, p_ip_address inet, p_user_agent text)","stage_billing_export_items(p_actor_user_id uuid, p_hospital text, p_export_month date, p_patient_ids uuid[])","update_patient_bundle(p_patient_id uuid, p_patient jsonb, p_responsible jsonb, p_medical_aid jsonb, p_contact jsonb, p_referral jsonb, p_ip_address inet, p_user_agent text)"]
 
-schema differences: 106
+schema differences: 128

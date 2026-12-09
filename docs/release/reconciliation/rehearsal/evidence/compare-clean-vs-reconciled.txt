@@ -1,29 +1,26 @@
 info q00_session  (1)
      ~ changed  session :: ran_at
-         expected "2026-12-09 05:28:51.630541+00"
-         actual   "2026-12-09 05:28:32.269365+00"
+         expected "2026-12-09 06:03:06.574902+00"
+         actual   "2026-12-09 06:02:47.049535+00"
 same q01_migration_history
 same q02_extensions
 DIFF q03_tables  (2)
      ~ changed  public.file_number_reservations :: columns_md5
          expected "1338de6cb7a6bb36a5dd67d58dbdde22"
-         actual   "f047b68276d85d307f1735a71ce76930"
+         actual   "00abc70da7c42ddb6b9f17f3817277e0"
      ~ changed  public.practice_settings :: columns_md5
          expected "6759016bb5752e88423fb71c4b4a6b4b"
          actual   "2a6f5ee4d0f0bd3c9e868db16b87a7a2"
-DIFF q04_columns  (5)
-     ~ changed  file_number_reservations.reason :: position
-         expected 4
-         actual   7
+DIFF q04_columns  (4)
      ~ changed  file_number_reservations.consumed_at :: position
          expected 5
-         actual   4
+         actual   6
      ~ changed  file_number_reservations.consumed_by :: position
          expected 6
-         actual   5
+         actual   7
      ~ changed  file_number_reservations.created_at :: position
          expected 7
-         actual   6
+         actual   5
      ~ changed  practice_settings.doctor_qualifications :: default
          expected "'MBBCh, BSc (Lab Med) (WITS), FCS (SA), MMed (SMU)'::text"
          actual   "'synthetic production default'::text"
@@ -31,21 +28,12 @@ same q05_constraints
 same q06_indexes
 same q07_policies
 same q08_table_privileges
-DIFF q09_functions  (1)
-     ~ changed  set_updated_at() :: config
-         expected null
-         actual   ["search_path=\"\""]
-     ~ changed  set_updated_at() :: definition_md5
-         expected "c255ed84a8d9fe37ddfed5c1bb2e890b"
-         actual   "92554b1591949a81623b5499a1ed430b"
+same q09_functions
 same q10_triggers
 same q11_types
 same q12_views_sequences
 same q13_roles
-DIFF q14_storage  (1)
-     ~ changed  bucket patient-documents :: file_size_limit
-         expected 10485760
-         actual   52428800
+same q14_storage
 info q15_counts  (12)
      ~ changed  patients by status :: v
          expected null
@@ -70,13 +58,13 @@ info q15_counts  (12)
          actual   596
      ~ changed  patient_documents :: v
          expected {"total":0,"archived":0,"with_original":0,"object_deleted":0}
-         actual   {"total":597,"archived":0,"with_original":0,"object_deleted":0}
+         actual   {"total":597,"archived":0,"with_original":21,"object_deleted":0}
      ~ changed  clinical_notes :: v
          expected {"total":0,"voided":0,"finalised":0}
          actual   {"total":358,"voided":0,"finalised":179}
      ~ changed  audit_logs :: v
          expected {"total":0,"newest":null}
-         actual   {"total":71,"newest":"2026-12-09 05:28:23.319828+00"}
+         actual   {"total":71,"newest":"2026-12-09 06:02:36.759192+00"}
      ~ changed  audit_log_outbox :: v
          expected {"unprocessed":0,"dead_lettered":0}
          actual   {"unprocessed":0,"dead_lettered":4942}
@@ -86,4 +74,4 @@ info q15_counts  (12)
 same q16_cron_vault
 same q17_exposure
 
-schema differences: 9
+schema differences: 6

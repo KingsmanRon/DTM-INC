@@ -1,0 +1,128 @@
+{
+  "ran_at": "2026-12-09T05:57:06.195Z",
+  "app": "http://localhost:3000",
+  "passed": 20,
+  "failed": 0,
+  "results": [
+    {
+      "area": "setup",
+      "check": "no ACCESS_INTEGRATION_* variable in the app environment",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "setup",
+      "check": "synthetic users get passwords; doctor and admin enrol TOTP",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "auth",
+      "check": "staff signs in with a password (MFA optional for staff)",
+      "result": "PASS",
+      "detail": "http://localhost:3000/dashboard"
+    },
+    {
+      "area": "auth/MFA",
+      "check": "doctor signs in and passes the TOTP challenge (AAL2)",
+      "result": "PASS",
+      "detail": "http://localhost:3000/dashboard"
+    },
+    {
+      "area": "auth/MFA",
+      "check": "admin signs in and passes the TOTP challenge",
+      "result": "PASS",
+      "detail": "http://localhost:3000/dashboard"
+    },
+    {
+      "area": "auth/MFA",
+      "check": "a wrong TOTP code is refused",
+      "result": "PASS",
+      "detail": "still on challenge; API with AAL1 session -> 403"
+    },
+    {
+      "area": "roles",
+      "check": "admin cannot search patients (no clinical access)",
+      "result": "PASS",
+      "detail": "HTTP 404 (role denials are 404 by design)"
+    },
+    {
+      "area": "roles",
+      "check": "staff cannot open admin user management",
+      "result": "PASS",
+      "detail": "HTTP 404"
+    },
+    {
+      "area": "roles",
+      "check": "anonymous caller cannot read patients",
+      "result": "PASS",
+      "detail": "HTTP 401"
+    },
+    {
+      "area": "registration",
+      "check": "staff registers a new adult patient (consent hash checked server-side)",
+      "result": "PASS",
+      "detail": "file NKA-2026-000001"
+    },
+    {
+      "area": "registration",
+      "check": "the patient file opens in the browser",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "area": "documents",
+      "check": "upload through a signed Storage URL, finalize, download, hash matches",
+      "result": "PASS",
+      "detail": "sha256 identical"
+    },
+    {
+      "area": "documents",
+      "check": "objects are not publicly readable (no public URL, anon refused)",
+      "result": "PASS",
+      "detail": "public 400, anon 400"
+    },
+    {
+      "area": "documents",
+      "check": "a non-PDF disguised as a PDF is refused at finalize",
+      "result": "PASS",
+      "detail": "HTTP 415 invalid_file_content"
+    },
+    {
+      "area": "protected writes",
+      "check": "the Data API refuses direct document insert, rename and archive, and patient updates, for a signed-in user",
+      "result": "PASS",
+      "detail": "document insert 403/42501, document rename 403/42501, document archive 403/42501, patient update 403/42501"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff renames a document through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "stored as \"Renamed synthetic.pdf\", 1 audit event"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff edits the patient's demographics through the app (update_patient_bundle, audited)",
+      "result": "PASS",
+      "detail": "address updated, audited"
+    },
+    {
+      "area": "protected writes",
+      "check": "doctor archives and unarchives the patient through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "archived, then active again; 2 audit events"
+    },
+    {
+      "area": "protected writes",
+      "check": "staff archives a document through the app (service RPC, audited)",
+      "result": "PASS",
+      "detail": "archived, 1 audit event"
+    },
+    {
+      "area": "protected writes",
+      "check": "the audit events drain into the hash chain and the chain verifies",
+      "result": "PASS",
+      "detail": "5 mutation entries chained, 0 pending, chain verifies"
+    }
+  ]
+}

@@ -1,10 +1,14 @@
 # Release qualification report: DTM, go-live Friday 11 December 2026
 
-> **Update, 9 December 2026 (after G0):** G0 found material production drift.
-> The 11 December GO path below no longer applies. See
-> `reconciliation/README.md` for the classification, the revised G1 sequence
-> and the current decision: G1 and G2 are NO-GO until read-only package 2
-> has been run and the rehearsal re-run.
+> **Update, 9 December 2026 (after G0 and package 2):** G0 found material
+> production drift, and package 2 confirmed its exact shape. The 11 December
+> GO path below no longer applies. `reconciliation/README.md` holds the
+> classification, the direct-write investigation, the revised G1 sequence
+> and the current decision. The reconciliation is rebuilt on the exact
+> production definitions and rehearsed (pgTAP 339 and 390, acceptance 58/58,
+> and 20/20 for the deployed app under the restrictive grants). G1 and G2
+> remain NO-GO until read-only package 3 has run, the backup position is
+> qualified and the owner has approved.
 
 **Decision as of 9 December 2026: NO-GO for production.** **GO for staging and
 for the read-only production inspection.**
@@ -87,7 +91,7 @@ All of them are needed for a safe deployment; none is a business feature.
 
 | Area | Result | Class | Detail |
 | --- | --- | --- | --- |
-| Schema reconciliation | Procedure rehearsed end to end. Production not yet inspected. | **B** (B-01) | `rehearsal/README.md`, `prod-inspection/README.md` |
+| Schema reconciliation | Rebuilt on package 2's exact definitions and rehearsed end to end. Package 3 pending. | **B** (B-01, B-21, B-23) | `rehearsal/README.md`, `prod-inspection/README.md` |
 | Backup and recovery | No off-site database copy. Supabase backup status unknown. Restore rehearsed locally. | **B** (B-02 to B-05) | `03-backup-and-recovery.md` |
 | Migration rehearsal | Counts unchanged; patients and audit byte-identical; ACCESS backfill 140/140; DOB dry run writes nothing; 0 differences from a clean build; restore identical | V | `rehearsal/` |
 | Postgres version | Verified on 17.12 and 15.8. Production version to be read from q00. | V / AE | `rehearsal/evidence/pgtap-postgres15.txt` |

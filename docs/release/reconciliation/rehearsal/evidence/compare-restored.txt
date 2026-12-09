@@ -1,7 +1,7 @@
 info q00_session  (1)
      ~ changed  session :: ran_at
-         expected "2026-12-09 05:28:25.99351+00"
-         actual   "2026-12-09 05:28:36.627+00"
+         expected "2026-12-09 06:02:39.938145+00"
+         actual   "2026-12-09 06:02:51.669649+00"
      ~ changed  session :: database
          expected "postgres"
          actual   "reconcile_restore"
