@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const BreakGlassRequest = z.object({
-  target_patient_id: z.string().uuid(),
+  target_patient_id: z.guid(),
   justification: z.string().min(40, "Justification must be ≥ 40 characters"),
 });
 

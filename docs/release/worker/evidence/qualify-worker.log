@@ -1,0 +1,52 @@
+DTM worker qualification 2026-12-09T01:21:46Z on 1e7955a; app at http://172.18.0.1:3000
+
+== 01:21:46 1. Extensions available and installed (production: install only at gate G5, with approval)
+pg_cron	1.6.4
+pg_net	0.20.4
+pg_cron	1.6.4
+pg_net	0.20.4
+supabase_vault	0.3.2
+postgres
+pg_net ttl	6 hours
+
+== 01:21:46 2. Secret stored in Vault, never in the job text
+dtm_cron_secret	t
+roles other than postgres/service_role that can read decrypted secrets	0
+
+== 01:21:47 3. Authenticated HTTPS call shape: refused without the secret, accepted with it
+   without secret: 401	false	-	{"error":"unauthorised","message":"Request failed."}
+   wrong secret:   401	false	-	{"error":"unauthorised","message":"Request failed."}
+   Vault secret:   200	false	-	{"ok":true,"expired":0,"remindersQueued":0,"birthdaysQueued"
+
+== 01:21:48 4. The production job definition, scheduled every minute here (every five in production)
+1
+dtm-communications-tick	* * * * *	t	t	t
+cron runs	succeeded	2
+tick responses since scheduling	200	t	2
+
+== 01:23:08 5. Overlap: five ticks at the same instant (claims are atomic; each run completes)
+concurrent tick responses	200	t	5
+
+== 01:23:16 6. Time limit: a call that outlives its timeout is recorded as a failure, not left hanging
+   slow endpoint, 3 s timeout: -	true	Timeout of 3000 ms reached. Total time: 3000.379000 ms (DNS time: 0.174000 ms, TCP/SSL handshake time: 0.115000 ms, HTTP Request/Response time: 3000.058000 ms)	
+
+== 01:23:21 7. Suspend and resume without losing the job definition
+
+   suspended for a full minute: runs before 2, after 2
+
+   resumed: runs now 3
+
+== 01:25:08 8. Monitoring query (the health check in the runbook)
+2026-12-09 01:25:00.007848+00	9	0	3	0	t	0		0
+
+== 01:25:08 9. Watchdog alert: fires when no successful tick in 20 minutes (capture endpoint in place of the e-mail API)
+   healthy, alerts captured: 0
+
+   no tick for 20 minutes, alerts captured: 1
+{"url":"/emails","auth":"Bearer <redacted>","body":{"to":["<OWNER_ALERT_ADDRESS>"],"from":"DTM alerts <alerts@dtmhealth.co.za>","text":"No successful communications tick since 2026-12-09 00:25:00.007848+00 (UTC). Reminders and campaigns wait until it runs again. Check the Vercel deployment and cron.job_run_details (docs/release/worker/README.md).","subject":"DTM: the communications worker has not run for 20 minutes"}}
+
+== 01:25:14 10. Remove the jobs (the production rollback for gate G5)
+t
+dtm jobs left	0
+
+Worker qualification complete.

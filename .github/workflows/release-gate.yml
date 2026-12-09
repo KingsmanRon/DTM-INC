@@ -43,6 +43,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # The scripts (document compression, backups) have their own tsconfig;
+      # the application typecheck does not cover them.
+      - name: Typecheck scripts
+        run: npm run typecheck:scripts
+
       - name: Canonical SQL functions match migrations
         run: npm run check:functions
 
@@ -51,6 +56,40 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # Any advisory in the shipped tree, or anywhere in the dev tree, fails
+      # the gate. Advisories are published daily, so this can fail on an
+      # unchanged lockfile: fix it with a targeted upgrade, never --force.
+      - name: Dependency audit (production)
+        run: npm audit --omit=dev
+
+      - name: Dependency audit (all)
+        run: npm audit
+
+  # Runs the same synthetic inputs through every validation schema on the last
+  # zod 3 tree and on this tree, and fails on any unexpected difference in
+  # what is accepted, the parsed data or the application's own messages.
+  zod-differential:
+    name: Zod 3 → 4 validation differential
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (with history for the zod 3 baseline)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the differential
+        run: node scripts/zod-differential/run.mjs
 
   # `file-type` is pinned to an exact v22 (it has the DoS fixes the older lines
   # lack) but declares node>=22, while prod/CI run Node 20. It uses no Node-22

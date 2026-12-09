@@ -5,7 +5,8 @@ import type { NextRequest } from "next/server";
 import { clientIp, jsonError, jsonOk } from "@/lib/api/http";
 import { bookingEnabled } from "@/lib/notify/config";
 import { getAvailability, getLocation, getType } from "@/lib/booking/data";
-import { allowRequest } from "@/lib/booking/rate-limit";
+import { consumeRateLimit } from "@/lib/security/rate-limit";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { AvailabilityQuery } from "@/lib/validation/booking";
 
 export const runtime = "nodejs";
@@ -13,7 +14,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   if (!bookingEnabled()) return jsonError(404, "not_found");
-  if (!allowRequest(`avail:${clientIp(req) ?? "unknown"}`, 120, 60_000)) {
+  // Read-only: fails open if the limiter itself is unavailable.
+  if (!(await consumeRateLimit(getSupabaseAdmin(), "avail", clientIp(req), 120, 60, false))) {
     return jsonError(429, "rate_limited", "Too many requests. Please wait a minute and try again.");
   }
 

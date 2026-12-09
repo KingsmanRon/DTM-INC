@@ -14,7 +14,11 @@ export function CancelButton({ token, rebookHref }: { token: string; rebookHref:
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/v1/public/booking/manage/${token}/cancel`, { method: "POST" });
+      const res = await fetch("/api/v1/public/booking/manage/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
       const json = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) {
         setError(json.message ?? "We couldn't cancel right now. Please call the rooms.");

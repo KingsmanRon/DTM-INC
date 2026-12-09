@@ -22,7 +22,7 @@ const DateOrEmpty = z
 export const StageBatchPayload = z.object({
   hospital: BillingHospital,
   month: BillingMonth,
-  patient_ids: z.array(z.string().uuid()).min(1, "Select at least one patient.").max(500),
+  patient_ids: z.array(z.guid()).min(1, "Select at least one patient.").max(500),
 });
 export type StageBatchPayload = z.infer<typeof StageBatchPayload>;
 

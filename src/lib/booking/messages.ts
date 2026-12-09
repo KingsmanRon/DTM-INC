@@ -14,11 +14,40 @@ export type ConfirmationDetails = {
   manageUrl: string;
 };
 
+// SMS text goes through Zoom Connect: no appointment type, reason or any
+// other clinical detail, only when and where.
 export function confirmationSms(d: ConfirmationDetails): string {
   return (
-    `${d.practiceName}: ${d.firstName ? `${d.firstName}, your` : "Your"} ${d.typeName.toLowerCase()} is booked for ` +
+    `${d.practiceName}: ${d.firstName ? `${d.firstName}, your` : "Your"} appointment is booked for ` +
     `${formatDate(d.startsAt)} at ${formatTime(d.startsAt)}, ${d.locationName}. Ref ${d.reference}. ` +
-    `Bring your ID and medical aid card. To cancel: ${d.manageUrl}`
+    `Bring your ID and medical aid card. To cancel or move: ${d.manageUrl}`
+  );
+}
+
+export function reminderSms(args: {
+  practiceName: string;
+  firstName: string;
+  startsAt: string;
+  locationName: string;
+  locationPhone: string | null;
+}): string {
+  return (
+    `${args.practiceName}: reminder${args.firstName ? `, ${args.firstName}` : ""}. Your appointment is on ` +
+    `${formatDate(args.startsAt)} at ${formatTime(args.startsAt)}, ${args.locationName}.` +
+    (args.locationPhone ? ` Can't make it? Call ${args.locationPhone}.` : "")
+  );
+}
+
+export function rescheduledSms(args: {
+  practiceName: string;
+  firstName: string;
+  startsAt: string;
+  locationName: string;
+  reference: string;
+}): string {
+  return (
+    `${args.practiceName}: ${args.firstName ? `${args.firstName}, your` : "Your"} appointment (Ref ${args.reference}) ` +
+    `has moved to ${formatDate(args.startsAt)} at ${formatTime(args.startsAt)}, ${args.locationName}.`
   );
 }
 

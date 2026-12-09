@@ -1,9 +1,23 @@
 # ACCESS referral integration
 
+> **ACCESS is optional.** DTM has its own referral model
+> ([ADR](../hardening/02-adr-native-referrals.md)): reception records phoned,
+> emailed and handed-in referrals, and referring practices use invitation
+> links (`/refer`). DTM runs with every `ACCESS_*` variable unset. When ACCESS
+> is configured, each delivery also creates a native referral (`source =
+> access`) in the same transaction, and reception handles it in `/referrals`
+> like any other: review, accept or decline, book, and link once the patient is
+> onboarded. Existing inbox rows were backfilled into `referrals` with their
+> `IN-…` reference kept, and nothing was deleted. After the post-deploy step
+> (`supabase/post-deploy/20261208090400_…`), the ACCESS-only accept and
+> decline functions below can no longer be called by reception. They remain
+> defined for history and rollback. The read-back API reports the native
+> status: `pending` while under review, `accepted` once accepted, booked or
+> completed, and `declined`.
+
 ACCESS (KingsmanRon/Appointments) receives referrals for the practice, checks
 they are administratively complete, and delivers them to DTM. Each delivered
-referral lands in the **Referral inbox** (`/referrals`). Reception then either
-links it to the patient's file or declines it.
+referral lands in the referral inbox (`/referrals`).
 
 The integration is **off** until it is configured, and it ships for synthetic
 test data first. Real referrals need the go-live steps at the end of this page.

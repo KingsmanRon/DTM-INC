@@ -23,7 +23,7 @@ export type PendingBackup = {
   storage_key: string;
   sha256_hash: string;
   mime_type: string | null;
-  object_kind: "active" | "original";
+  object_kind: "active" | "original" | "referral";
   attempts: number;
 };
 

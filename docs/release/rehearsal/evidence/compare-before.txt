@@ -1,0 +1,83 @@
+info q00_session  (1)
+     ~ changed  session :: ran_at
+         expected "2026-12-09 01:42:06.618842+00"
+         actual   "2026-12-09 01:42:06.93782+00"
+DIFF q01_migration_history  (60)
+     - missing  0001
+     - missing  0002
+     - missing  0003
+     - missing  0004
+     - missing  0005
+     - missing  0006
+     - missing  0007
+     - missing  0008
+     - missing  0009
+     - missing  0010
+     - missing  0011
+     - missing  0012
+     - missing  0013
+     - missing  0014
+     - missing  0015
+     - missing  0016
+     - missing  0017
+     - missing  0018
+     - missing  0019
+     - missing  0020
+     - missing  0021
+     - missing  0022
+     - missing  0023
+     - missing  0024
+     - missing  0025
+     - missing  0026
+     - missing  0027
+     - missing  0028
+     - missing  0029
+     - missing  0030
+     - missing  0031
+     - missing  0032
+     - missing  0033
+     - missing  0034
+     - missing  0035
+     - missing  0036
+     - missing  0037
+     - missing  0038
+     - missing  0040
+     - missing  0041
+     - missing  0042
+     - missing  0043
+     - missing  0044
+     - missing  0045
+     - missing  0046
+     - missing  0047
+     - missing  0048
+     - missing  0049
+     - missing  0050
+     - missing  0051
+     - missing  0052
+     - missing  0053
+     - missing  0054
+     - missing  0055
+     - missing  0056
+     - missing  0057
+     - missing  0058
+     - missing  0059
+     - missing  0060
+     - missing  0061
+same q02_extensions
+same q03_tables
+same q04_columns
+same q05_constraints
+same q06_indexes
+same q07_policies
+same q08_table_privileges
+same q09_functions
+same q10_triggers
+same q11_types
+same q12_views_sequences
+same q13_roles
+same q14_storage
+info q15_counts
+same q16_cron_vault
+same q17_exposure
+
+schema differences: 60

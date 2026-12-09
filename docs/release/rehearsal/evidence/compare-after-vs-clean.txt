@@ -1,0 +1,56 @@
+info q00_session  (1)
+     ~ changed  session :: ran_at
+         expected "2026-12-09 01:42:39.707337+00"
+         actual   "2026-12-09 01:42:15.159541+00"
+same q01_migration_history
+same q02_extensions
+same q03_tables
+same q04_columns
+same q05_constraints
+same q06_indexes
+same q07_policies
+same q08_table_privileges
+same q09_functions
+same q10_triggers
+same q11_types
+same q12_views_sequences
+same q13_roles
+same q14_storage
+info q15_counts  (11)
+     ~ changed  patients by status :: v
+         expected null
+         actual   {"active":1741,"archived":49}
+     ~ changed  patients by id_type (active) :: v
+         expected null
+         actual   {"sa_id":1615,"passport":87,"none_minor":39}
+     ~ changed  patients flagged minor :: v
+         expected 0
+         actual   99
+     ~ changed  patients by hospital prefix :: v
+         expected null
+         actual   {"FOU":448,"MED":448,"MID":447,"NKA":447}
+     ~ changed  access_referral_inbox by status :: v
+         expected null
+         actual   {"pending":80,"accepted":40,"declined":20}
+     ~ changed  access_referral_inbox by data_mode :: v
+         expected null
+         actual   {"real":28,"synthetic":112}
+     ~ changed  patient_referrals :: v
+         expected 0
+         actual   596
+     ~ changed  patient_documents :: v
+         expected {"total":0,"archived":0,"with_original":0,"object_deleted":0}
+         actual   {"total":597,"archived":0,"with_original":0,"object_deleted":0}
+     ~ changed  clinical_notes :: v
+         expected {"total":0,"voided":0,"finalised":0}
+         actual   {"total":358,"voided":0,"finalised":179}
+     ~ changed  audit_logs :: v
+         expected {"total":0,"newest":null}
+         actual   {"total":71,"newest":"2026-12-09 01:42:06.530809+00"}
+     ~ changed  app_users by role and status :: v
+         expected null
+         actual   {"admin active":1,"staff active":1,"doctor active":1}
+same q16_cron_vault
+same q17_exposure
+
+schema differences: 0
