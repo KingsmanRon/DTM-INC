@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { offsetDateTime } from "@/lib/validation/datetime";
 import { parseMobile } from "@/lib/notify/phone";
 import { isLocalDate } from "@/lib/booking/slots";
 
@@ -15,7 +16,7 @@ export const AvailabilityQuery = z.object({
 export const BookAppointmentPayload = z.object({
   location: slug,
   type: slug,
-  startsAt: z.string().datetime({ offset: true }),
+  startsAt: offsetDateTime(),
   name: z.string().trim().min(2, "Please enter your full name.").max(120),
   phone: z
     .string()
@@ -53,10 +54,10 @@ export const BookAppointmentPayload = z.object({
 const manageToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 export const ManageTokenPayload = z.object({ token: manageToken });
-export const ManageReschedulePayload = z.object({ token: manageToken, startsAt: z.string().datetime({ offset: true }) });
+export const ManageReschedulePayload = z.object({ token: manageToken, startsAt: offsetDateTime() });
 
 export const RescheduleAppointmentPayload = z.object({
-  startsAt: z.string().datetime({ offset: true }),
+  startsAt: offsetDateTime(),
   reason: z.string().trim().max(300).optional(),
   notifyPatient: z.boolean().default(true),
 });
@@ -70,7 +71,7 @@ export const ClosurePayload = z
   .object({
     startsOn: localDate,
     endsOn: localDate,
-    locationId: z.string().uuid().nullable(),
+    locationId: z.guid().nullable(),
     reason: z.string().trim().min(2, "Give a short reason, e.g. Theatre day.").max(200),
   })
   .refine((v) => v.endsOn >= v.startsOn, { message: "The end date is before the start date.", path: ["endsOn"] });
@@ -99,7 +100,7 @@ export const ApproveCampaignPayload = z.object({
   recipientCount: z.number().int().nonnegative(),
   segmentTotal: z.number().int().nonnegative(),
   estimatedCredits: z.number().nonnegative(),
-  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  scheduledFor: offsetDateTime().optional(),
 });
 
 export const ResolveDispatchPayload = z.object({ resolution: z.enum(["requeue", "mark_failed"]) });

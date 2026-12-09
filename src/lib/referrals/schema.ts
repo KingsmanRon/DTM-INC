@@ -2,6 +2,7 @@
 // The database re-checks every field (referrals table constraints); these
 // schemas give the form a clear message first.
 import { z } from "zod";
+import { offsetDateTime } from "@/lib/validation/datetime";
 import { parseMobile } from "@/lib/notify/phone";
 
 export const REFERRAL_STATUSES = [
@@ -135,7 +136,7 @@ export const TransitionPayload = z
   .strict();
 
 export const LinkPayload = z.union([
-  z.object({ patientId: z.string().uuid() }).strict(),
+  z.object({ patientId: z.guid() }).strict(),
   z.object({ awaitingOnboarding: z.literal(true) }).strict(),
 ]);
 
@@ -143,7 +144,7 @@ export const BookReferralPayload = z
   .object({
     location: z.string().trim().min(1).max(80),
     type: z.string().trim().min(1).max(80),
-    startsAt: z.string().datetime({ offset: true }),
+    startsAt: offsetDateTime(),
     phone: optionalMobile,
     email: optionalEmail,
     sendSms: z.boolean().default(true),

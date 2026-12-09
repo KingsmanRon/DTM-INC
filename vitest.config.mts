@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     // tools/ holds local, git-ignored checkouts (e.g. the REA reverse-engineering
     // tool in tools/rea) with their own test suites: never run them here.
-    exclude: [...configDefaults.exclude, "tools/**"],
+    // .zod-diff/ is the zod differential harness's copy of an older tree.
+    exclude: [...configDefaults.exclude, "tools/**", ".zod-diff/**"],
   },
   resolve: {
     alias: {
