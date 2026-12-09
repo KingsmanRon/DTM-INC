@@ -8,7 +8,7 @@ supporting documents as PDF). Branch base: frozen RC `e2415f6`.
 | Area | What exists today (at `e2415f6`) | Consequence |
 |---|---|---|
 | Document viewer | `documents-tab.tsx` → `GET /api/v1/patients/:id/documents/:docId` returns a 5-minute signed Storage URL; the browser opens it in a new tab. Actions: Rename, View, Remove. No download or PDF action. | Confirms the report. "View" of an image gives a bare JPG/WEBP, not a PDF. |
-| Storage | Private bucket `patient-documents` (10 MB limit; PDF, JPEG, PNG, HEIC, WEBP). Key `patientId/uuid/name`. Rows in `patient_documents`; `storage_key` is the live object; `storage_object_deleted_at` marks objects removed by clean-up. | The export can read through the service client once the row has been authorised. Nothing new needs storing. |
+| Storage | Private bucket `patient-documents` (**25 MiB** limit in production; PDF, JPEG, PNG, HEIC, WEBP). Key `patientId/uuid/name`. Rows in `patient_documents`; `storage_key` is the live object; `storage_object_deleted_at` marks objects removed by clean-up. | The export can read through the service client once the row has been authorised. Nothing new needs storing. |
 | Image optimisation | Client side (`optimise.ts`): resized to a maximum of 2200 px, JPEG q0.85, **keeps the original if it saves less than 10 %**. Server back-fill (`scripts/compress_patient_documents.ts`) re-encodes images as WEBP. | Stored images are JPEG, PNG, WEBP or **HEIC** (iPhone HEIC often fails the 10 % rule and is stored as-is). |
 | Content validation | `validate.ts` checks the type from the file's own bytes (`file-type`) when the upload is finalised. | Reused: the export checks every source's type from its bytes, not from the stored `mime_type`. |
 | Permissions | `requireRole(["doctor","staff"])` in the API; RLS `patient_documents_clinical_read` and `patients_clinical_read` = doctor or staff (single practice, so there are no per-clinician patient lists). Unauthorised roles get a 404 plus an `access_denied` audit row. | "Patient-level authorisation" = the caller's role, the patient visible under the caller's RLS, and **every** document belonging to that patient and not archived. |
@@ -16,53 +16,95 @@ supporting documents as PDF). Branch base: frozen RC `e2415f6`.
 | Audit | Hash-chained `write_audit_entry_atomic` with an outbox fallback. The enum **already contains `document_download`** (in `0001_init_schema`, in the app's `AuditAction` type and in the admin audit viewer, and confirmed in the production inspection `after-deploy.tsv` → `audit_action`). It has never been emitted. | Audit needs no migration. |
 | Existing PDF generation | `@react-pdf/renderer`: handwritten clinical notes (`clinical-notes/pdf`, doctor-only, feature-flagged) and onboarding PDF. | Reused: the route shape (role check, then build, sha256, `writeAudit`, then `no-store` attachment response). Not reused: the renderer — react-pdf can't import pages from existing PDFs, so it can't combine documents. |
 | Image decoding | `sharp` 0.35.6 already installed (it was listed as a devDependency and is also Next's optional dependency). It decodes JPEG, PNG and WEBP. **It can't decode HEIC/HEVC** (tested: "HEVC … decoder plugin libde265 not built in"). | HEIC → PDF isn't possible without a new codec dependency (see open items). |
-| Hosting limit | Vercel limits a buffered function response to 4.5 MB; **streamed** responses are exempt. Source files can be up to 10 MB. | The export is streamed. |
+| Hosting limit | Vercel limits a buffered function response to 4.5 MB; **streamed** responses are exempt. Source files can be up to 25 MiB. | The export is streamed. |
 | CSRF | There is no global Origin check. API routes rely on cookies plus JSON bodies. | The export also checks Fetch-Metadata, Origin and Content-Type. |
 
-## 2. Implementation (smallest safe change)
+## 2. Implementation
 
-* `POST /api/v1/patients/:id/documents/export` with body `{ documentIds: uuid[] }`, 1–20 documents.
-  1. `requireRole(["doctor","staff"])`. If the kill switch `DTM_DOCUMENT_PDF_EXPORT_DISABLED=true` is set, the route returns 404.
-  2. Rejects cross-site requests (`Sec-Fetch-Site`, `Origin` ≠ host) and non-JSON requests with 403.
-  3. Per-user rate limit, using the existing `consume_rate_limit` RPC (30 per 5 min, fails open because the route only reads).
-  4. Reads the patient and documents **under the caller's RLS client** with `id IN (...) AND patient_id = :id AND archived_at IS NULL`. Any id that doesn't resolve fails the whole request with the same 404, and an `access_denied` audit row is written. The route never returns a partial export.
-  5. Checks sizes from the rows (50 MB in total) before downloading, then again from the real bytes. Rejects objects that clean-up has removed (410).
-  6. `buildDocumentPdf` (`src/lib/documents/pdf-export.ts`):
-     * **A single stored PDF is returned byte-for-byte**: it isn't parsed or re-saved.
-     * An image is decoded with sharp (EXIF auto-rotation, transparency flattened onto white, metadata/GPS stripped) and placed on an A4 page whose orientation follows the image, at its full stored resolution. An upright RGB or greyscale JPEG is embedded with its **original bytes** (no generation loss). PNG stays lossless. Everything else is re-encoded as JPEG q92 at 4:4:4. A small grey footer (file number, document name, export date, page x of y) sits in a reserved margin and never covers the image.
-     * Combining: PDF pages are copied unchanged (`pdf-lib`) and images become pages, in the order selected.
-     * Failures stop the export with a code: HEIC, unsupported bytes, truncated or corrupt images, corrupt PDFs, encrypted PDFs when combining, images over 50 MP, or more than 500 pages. The message names the file. The route never returns a partial PDF.
-  7. Audits `document_download` with `{kind:"pdf_export", mode, document_ids, count, pages, bytes, sha256}`, only after the PDF has been built.
-  8. Streams the response with `Cache-Control: private, no-store, no-cache, max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, `nosniff`, `Referrer-Policy: no-referrer`, an RFC 6266/5987 `Content-Disposition: attachment`, and `X-Content-SHA256`.
-* UI (Documents tab): a **Download PDF** button on each row, a checkbox on each row, and **Download N as one PDF**. HEIC rows are disabled with a tooltip that points to View.
-* Dependencies: `pdf-lib@1.17.1` (MIT, pure JS, offline, pinned exactly) has been added. `sharp` moved from devDependencies to dependencies at the same version, because the server now uses it at runtime. No paid service and no external conversion API.
-* No permanent storage: nothing is uploaded, no row is written and nothing is cached. The source objects are only downloaded.
+`POST /api/v1/patients/:id/documents/export` with body `{ documentIds: uuid[] }`, 1–20 documents. The checks run in this order; each one fails the whole request and nothing partial is ever returned.
 
-**Database schema changes: none.** This needs no migration and no new RPC, and RLS doesn't change. Everything used already exists in production: the `document_download` enum value, `consume_rate_limit`, and the `storage_object_deleted_at` column.
+1. `requireRole(["doctor","staff"])`. Kill switch `DTM_DOCUMENT_PDF_EXPORT_DISABLED=true` → 404.
+2. Cross-site (`Sec-Fetch-Site`, `Origin` ≠ host) or non-JSON → 403. Body validated with zod, ids de-duplicated.
+3. **Request limit, fail closed:** 10 exports per 5 minutes per user (`consume_rate_limit`, bucket keyed by the user id through the existing HMAC `bucketKey`, not the practice's shared IP). If the RPC errors, the export is refused (429).
+4. Patient and documents read **under the caller's RLS client** with `id IN (...) AND patient_id = :id AND archived_at IS NULL`, and re-checked in code. Any id that doesn't resolve → identical 404 plus an `access_denied` audit row; Storage is not touched.
+5. Objects removed by clean-up → 410. Any object over **25 MiB** (the bucket limit) or a selection over **50 MiB** → 413, from the rows before downloading and again from the real bytes.
+6. **Concurrency gate:** at most 2 exports build at once per server instance (503 `export_busy`, `Retry-After: 5`). A slot is released when the stream ends, is cancelled, or on any failure, and is reclaimed after 120 s whatever happens.
+7. **Document budget, fail closed:** 100 documents per user per hour, charged one document at a time through the same atomic `consume_rate_limit` counter (separate bucket). Charging stops at the first refusal → 429. Unauthorised, oversize and deleted selections are rejected before this step and cost nothing.
+8. `buildDocumentPdf` (`src/lib/documents/pdf-export.ts`):
+   * **A single stored PDF is returned byte-for-byte** (not parsed, not re-saved).
+   * Images go on an A4 page whose orientation follows the image, at full stored resolution, with a small grey footer (file number, document name, export date, page x of y) in a reserved margin. Copied PDF pages carry no footer.
+   * **Metadata:** every converted image loses EXIF, GPS, XMP, maker notes, comments, embedded thumbnails and trailing data.
+     * Upright JPEGs and JPEGs with EXIF orientation 3/6/8 (pure rotations) keep their **original compressed scan data**: `jpeg-metadata.ts` removes the metadata segments losslessly and the rotation is applied on the page, so there is no re-encode and no generation loss.
+     * Mirrored orientations (2/4/5/7), CMYK, WEBP and anything the stripper refuses are decoded and re-encoded (JPEG q92 4:4:4), which drops all metadata.
+     * PNG stays lossless: 8-bit RGB scans are embedded as their compressed IDAT data (Flate, PNG predictor 15); other PNG types fall back to pdf-lib's embedder.
+   * Combining copies PDF pages unchanged and adds image pages, in the order selected.
+   * **Output bound: 64 MiB.** A running estimate stops the build as soon as it would exceed the limit (413, naming the document), and the saved size is checked again.
+   * Refusals with a code and the file name: HEIC (deferred), unsupported bytes, truncated or corrupt images, corrupt or empty PDFs, encrypted PDFs when combining, images over 50 MP, more than 500 pages.
+9. **Durable audit before release:** `writeAuditDurable` records `document_download` with `{kind:"pdf_export", mode, document_ids, count, pages, bytes, sha256}` and returns true only if the event reached the hash chain or, failing that, the `audit_log_outbox` row was inserted. Otherwise → 503 `audit_unavailable` and no PDF. `writeAudit` and every other audit caller are unchanged.
+10. Streamed response: `Cache-Control: private, no-store, no-cache, max-age=0, must-revalidate`, `Pragma: no-cache`, `Expires: 0`, `nosniff`, `Referrer-Policy: no-referrer`, RFC 6266/5987 `Content-Disposition: attachment`, `X-Content-SHA256`.
 
-## 3. Tests (all synthetic data)
+UI (Documents tab): **Download PDF** per row, row checkboxes and **Download N as one PDF**. HEIC rows are disabled and point to View.
 
-* `src/lib/documents/pdf-export.test.ts` (22 tests): the original-PDF hash is unchanged, including for encrypted PDFs; the original JPEG bytes are embedded; portrait and landscape layout; EXIF rotation; PNG stays lossless and is flattened; WEBP; resolution is preserved; combined order and page sizes; encrypted PDFs refused when combining; page ceiling; HEIC, foreign bytes, truncated JPEGs, corrupt PDFs and pixel bombs refused; header-injection-safe Content-Disposition; footer encoding; the stream reproduces the bytes exactly.
-* `src/app/api/v1/patients/[id]/documents/export/route.test.ts` (30 tests):
-  * Security: 401 for unauthenticated callers and 404 for the wrong role; reads use RLS and are scoped by patient. Another patient's document, a mixed selection, an unknown id and a leaky query result all give an identical 404 without Storage being touched, and an `access_denied` row is written. Also tested: the patient isn't visible, cross-site, Origin mismatch and non-JSON requests, invalid bodies, the kill switch, and the per-user rate limit.
-  * Functional: headers and audit for the PDF pass-through; image conversion; de-duplicated, ordered combination. The test also proves no Storage writes and no table writes happen.
-  * Failures: HEIC, a corrupt object, oversize selections, a deleted object and a Storage outage each return the right status code and **no** download audit row.
-  * A mutation check confirmed the tests catch it: removing the patient scoping fails 5 tests.
-* Regression: the full suite has 398 tests; the RC baseline has 346, and all of them still pass. `tsc`, scripts typecheck, lint and `next build` are clean, and the build traces sharp's native binaries into the route.
+Dependencies: `pdf-lib@1.17.1` (MIT, pure JS, pinned); `sharp` moved from devDependencies to dependencies at the same version. No paid service, no external API, nothing stored: no upload, no new row except the audit event, no cache.
 
-## 4. Release integration strategy (proposed — nothing merged)
+**Database schema changes: none.** `document_download`, `consume_rate_limit` and `storage_object_deleted_at` already exist in production (confirmed by the independent inspection).
 
-1. Open a PR from this branch to the default branch, `claude/patient-onboarding-pwa-PFlAh`. Note that PR #136 (rc-2026-12-09) is **already merged** there as `0139708`. The production head is `e2415f6` plus 3 commits (a migration file edit, a history-repair doc and a test fix), and none of them touch the files in this change. The branch therefore merges cleanly, and it needs no migration step.
-2. Make it its own release increment (rc-2026-12-10, say) rather than folding it into the frozen RC, so the G1 evidence for `e2415f6` stays valid.
-3. Staging or preview checklist before go-live:
-   * a 10 MB PDF and a combined export of about 30 MB both download (this confirms the streaming exemption on the deployed plan);
-   * an iPhone JPEG, a WEBP from the back-fill, and a HEIC (expect a clear refusal);
-   * the `document_download` and `access_denied` rows appear in /admin/audit and `db:verify-chain` passes;
-   * cold-start time for sharp is within `maxDuration` (60 s).
-4. Rollback: set `DTM_DOCUMENT_PDF_EXPORT_DISABLED=true` (the endpoint returns 404; the UI buttons then show an error). Alternatively, revert the PR. There is no data to clean up.
+### Limits at a glance
 
-## 5. Open items / decisions for the practice
+| Control | Value | On failure |
+|---|---|---|
+| Requests | 10 per 5 min per user | 429, fail closed |
+| Documents | 100 per hour per user, shared across concurrent requests | 429, fail closed |
+| Documents per export | 20 | 400 |
+| Object size | 25 MiB | 413 |
+| Selection size | 50 MiB | 413 |
+| Output size | 64 MiB | 413 |
+| Image size | 50 MP | 413 |
+| Pages | 500 | 413 |
+| Concurrent builds | 2 per instance | 503, `Retry-After: 5` |
+| Audit | chain or outbox must persist | 503, no PDF |
 
-* **HEIC:** to convert HEIC, add `heic-decode`/libheif-wasm, which is free but **LGPL-3.0** and needs a licence review, or make client-side conversion to JPEG always run. Until then, HEIC files are opened with View.
-* **Footer:** image pages carry the file number and document name. Copied PDF pages are left unstamped on purpose, because they are originals. Confirm this is acceptable for scheme submissions.
-* **Archived patients:** an archived patient's documents can still be exported, which matches the current behaviour of View. Restrict this if policy requires it.
+**Budget semantics.** `consume_rate_limit` uses fixed windows aligned to the clock, so the guarantee is "at most 100 documents per user per clock hour". Concurrent requests can't exceed it because every document released corresponds to a distinct atomic increment ≤ 100. Two consequences: a user can extract up to 200 documents in a sliding 60-minute span that straddles an hour boundary, and units charged by a request that is then refused are forfeited until the window resets (at most 19). A true sliding window would need a schema change, which the review asked to avoid.
+
+## 3. Memory and size qualification
+
+`node --import tsx scripts/qualify-pdf-export-memory.ts` generates synthetic files at the limits and runs each scenario in its own process (peak resident memory from `/proc/self/status` VmHWM; process baseline ≈ 95 MB; Node 22).
+
+| Scenario | Source | Output | Peak RSS | Time |
+|---|---|---|---|---|
+| S1 single 24 MiB PDF (pass-through) | 23.7 MiB | 23.7 MiB | 178 MB | 0.1 s |
+| S2 two 24 MiB PDFs combined, 102 pages | 47.3 MiB | 47.3 MiB | 316 MB | 0.5 s |
+| S3 19 × 12 MP phone JPEGs, EXIF 6 | 48.8 MiB | 48.9 MiB | 287 MB | 1.3 s |
+| S4 two 50 MP PNG scans | 12.3 MiB | 10.6 MiB | 201 MB | 1.1 s |
+| S4b two 50 MP mirrored JPEGs (re-encoded) | 23.9 MiB | 41 MiB | 312 MB | 1.5 s |
+| S5 production-typical: 16 JPEGs + 4 PDFs | 25.1 MiB | 25.1 MiB | 208 MB | 0.5 s |
+| S5b 20 × WEBP at q100 | — | — | 405 MB | 3.6 s |
+| S6 S2 + S3 concurrently | — | — | 442 MB | 1.6 s |
+| S6b S4 + S4b concurrently | — | — | 355 MB | 1.7 s |
+
+The worst case, two concurrent exports at the limits (which is all the per-instance gate allows), peaks at about 450 MB, well under Vercel's 2 GB function memory. Three changes made during qualification keep it there: lossless on-page rotation (19 rotated 12 MP JPEGs previously re-encoded at ≈ 1.7× and hit the output cap), direct PNG IDAT embedding (a 50 MP PNG went from 871 MB / 8.7 s to 201 MB / 1.1 s), and sharp `optimizeCoding:false` with `sequentialRead` (a 50 MP re-encode went from ≈ 650 MB to 86 MB).
+
+## 4. Tests and audits (all synthetic data)
+
+* `pdf-export.test.ts` (37): original-PDF hash unchanged; original JPEG scan bytes embedded; rotation geometry for every quarter turn; EXIF 1/3/6/8 rotated on the page without re-encode, mirrored EXIF re-encoded; PNG pixel-identical through the IDAT path, with palette, interlaced, 16-bit and grey+alpha PNGs falling back; WEBP; combined order; output bound (early estimate, after save, original PDF exempt); encrypted, empty, corrupt, HEIC, foreign and pixel-bomb inputs refused; header-safe filenames; stream integrity.
+* `jpeg-metadata.test.ts`: EXIF, GPS, XMP, COM, MPF and trailing data removed with byte-identical scan data and identical pixels (baseline and progressive); ICC and Adobe segments kept; JFIF thumbnail dropped; malformed JPEGs refused; no GPS, maker or software strings anywhere in single or combined exports of JPEG, PNG or WEBP.
+* `export-limits.test.ts` (7): fail closed on RPC error; 10 allowed, 11th refused; per-user isolation, and the raw user id never appears in the bucket; **12 concurrent requests of 20 documents grant at most 100**; charging stops at the first refusal; slot capacity, reuse and reclaim.
+* `log.durable.test.ts` (7): chain → true; outbox → true; both fail, client throws or circuit open with a failing outbox → false; `writeAudit` contract unchanged.
+* `route.test.ts` (39): authentication, role, RLS scoping, cross-patient and mixed selections (identical 404, no Storage access, `access_denied` audited), cross-site, kill switch, limiter arguments and fail-closed behaviour, budget charged per distinct document and not for refused selections, audit failure → 503 with no PDF and audit written before release, 25 MiB boundary, concurrency gate and slot release on every path, headers, no Storage or table writes.
+* Full suite: 449 tests in 42 files (RC baseline 346 in 37, all still passing). `tsc`, scripts typecheck and lint clean.
+* Dependencies: `npm audit` and `npm audit --omit=dev` report 0 vulnerabilities. `npm audit signatures` could not reach the sigstore/TUF CDN from the build environment, so the registry ECDSA signatures were verified directly against the registry keys: `pdf-lib` 1.17.1, `@pdf-lib/standard-fonts`, `@pdf-lib/upng`, `pako` 0.2.9 and 1.0.11, `tslib` 1.14.1 and 2.8.1 and `sharp` 0.35.6 all have valid signatures and lockfile integrity matching the registry. Re-run `npm audit signatures` in CI where the CDN is reachable.
+
+## 5. Release integration
+
+* Draft PR from `claude/document-pdf-export-1796846577` (based on frozen RC `e2415f6`) into the production branch `claude/patient-onboarding-pwa-PFlAh`. Its own release increment, so the G1 evidence for `e2415f6` stays valid. No migration step.
+* Qualification of the integrated tree and of the deployed-style run on isolated synthetic data is recorded in the PR.
+* Before go-live on a real staging or preview deployment (blocker B-12 still open): a 24 MiB PDF and a ≈ 48 MiB combined export download (confirms the streaming exemption on the deployed plan); an iPhone JPEG, a back-filled WEBP and a HEIC (expect a clear refusal); `document_download` and `access_denied` rows appear in /admin/audit and `db:verify-chain` passes; sharp cold start within `maxDuration`.
+* Rollback: `DTM_DOCUMENT_PDF_EXPORT_DISABLED=true` (endpoint 404) or revert the PR. No data to clean up.
+
+## 6. Decisions recorded
+
+* HEIC deferred (0 active HEIC documents in production). Converting it would need an LGPL-3.0 decoder and a licence review.
+* Footer kept on converted image pages; copied PDF pages are left as originals.
+* Original PDFs preserved byte-for-byte for single downloads.
+* Documents of archived patients stay exportable, consistent with View.
+* No schema changes, no paid infrastructure.

@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { PDFDocument } from "pdf-lib";
 
 const mocks = vi.hoisted(() => ({
-  role: vi.fn(), server: vi.fn(), admin: vi.fn(), audit: vi.fn(), rate: vi.fn(),
+  role: vi.fn(), server: vi.fn(), admin: vi.fn(), audit: vi.fn(), durable: vi.fn(), rate: vi.fn(),
 }));
 vi.mock("@/lib/auth/session", () => ({
   requireRole: mocks.role,
@@ -18,9 +18,10 @@ vi.mock("@/lib/auth/session", () => ({
   },
 }));
 vi.mock("@/lib/supabase/server", () => ({ getSupabaseServer: mocks.server, getSupabaseAdmin: mocks.admin }));
-vi.mock("@/lib/audit/log", () => ({ writeAudit: mocks.audit }));
+vi.mock("@/lib/audit/log", () => ({ writeAudit: mocks.audit, writeAuditDurable: mocks.durable }));
 vi.mock("@/lib/security/rate-limit", () => ({ consumeRateLimit: mocks.rate }));
 import { POST } from "./route";
+import { activeExportCount } from "@/lib/documents/export-limits";
 
 // Synthetic identifiers only.
 const PATIENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -73,6 +74,7 @@ beforeEach(async () => {
   mocks.role.mockResolvedValue({ userId: ACTOR, role: "staff" });
   mocks.rate.mockResolvedValue(true);
   mocks.audit.mockResolvedValue(undefined);
+  mocks.durable.mockResolvedValue(true);
 
   // Caller-context client: emulates the patient_id / id / archived filters the
   // route applies, the way Postgres would.
@@ -115,7 +117,14 @@ beforeEach(async () => {
     },
   });
 });
-afterEach(() => { delete process.env.DTM_DOCUMENT_PDF_EXPORT_DISABLED; });
+// Like a client that disconnects: cancel any response body a test didn't read,
+// which hands the export slot back.
+const issued: Response[] = [];
+afterEach(async () => {
+  delete process.env.DTM_DOCUMENT_PDF_EXPORT_DISABLED;
+  for (const r of issued.splice(0)) if (r.body && !r.bodyUsed) await r.body.cancel().catch(() => {});
+  expect(activeExportCount()).toBe(0);
+});
 
 function exportReq(body: unknown, opts: { patient?: string; headers?: Record<string, string> } = {}) {
   const req = new NextRequest(`http://dtm.local/api/v1/patients/${opts.patient ?? PATIENT}/documents/export`, {
@@ -123,9 +132,10 @@ function exportReq(body: unknown, opts: { patient?: string; headers?: Record<str
     body: typeof body === "string" ? body : JSON.stringify(body),
     headers: { "content-type": "application/json", host: "dtm.local", origin: "http://dtm.local", "sec-fetch-site": "same-origin", ...opts.headers },
   });
-  return POST(req, { params: Promise.resolve({ id: opts.patient ?? PATIENT }) });
+  return POST(req, { params: Promise.resolve({ id: opts.patient ?? PATIENT }) }).then((r) => { issued.push(r); return r; });
 }
-const audited = (action: string) => mocks.audit.mock.calls.map((c) => c[0]).filter((a) => a.action === action);
+const audited = (action: string) => [...mocks.audit.mock.calls, ...mocks.durable.mock.calls].map((c) => c[0]).filter((a) => a.action === action);
+const limiterCalls = (scope: string) => mocks.rate.mock.calls.filter((c) => c[1] === scope);
 const bytesOf = async (res: Response) => new Uint8Array(await res.arrayBuffer());
 
 describe("authorisation", () => {
@@ -222,10 +232,13 @@ describe("request hygiene", () => {
     expect((await exportReq({ documentIds: [DOC_PDF] })).status).toBe(404);
     expect(storageCalls).toEqual([]);
   });
-  it("rate-limits per user, not per shared practice IP", async () => {
+  it("rate-limits per user (not the shared practice IP) at 10 per 5 minutes, failing closed", async () => {
     mocks.rate.mockResolvedValue(false);
-    expect((await exportReq({ documentIds: [DOC_PDF] })).status).toBe(429);
-    expect(mocks.rate.mock.calls[0]?.[2]).toBe(`user:${ACTOR}`);
+    const res = await exportReq({ documentIds: [DOC_PDF] });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
+    expect(limiterCalls("document-pdf-export")).toEqual([[expect.anything(), "document-pdf-export", `user:${ACTOR}`, 10, 300, true]]);
+    expect(mocks.server).not.toHaveBeenCalled();
     expect(storageCalls).toEqual([]);
   });
 });
@@ -271,7 +284,8 @@ describe("successful exports", () => {
     await exportReq({ documentIds: [DOC_JPG, DOC_PDF] });
     expect(storageCalls.every((c) => c.startsWith("download:"))).toBe(true);
     expect(tableWrites).toEqual([]);
-    expect(mocks.audit).toHaveBeenCalledTimes(1);
+    expect(mocks.durable).toHaveBeenCalledTimes(1);
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 });
 
@@ -309,5 +323,97 @@ describe("failures are safe and not audited as downloads", () => {
     objects.delete(`${PATIENT}/k1/report.pdf`);
     expect((await exportReq({ documentIds: [DOC_PDF] })).status).toBe(502);
     expect(audited("document_download")).toHaveLength(0);
+  });
+});
+
+describe("hourly document budget", () => {
+  it("charges one unit per distinct document (100 per hour, failing closed) before any extraction", async () => {
+    await exportReq({ documentIds: [DOC_JPG, DOC_PDF, DOC_JPG] });
+    const budget = limiterCalls("document-pdf-export-docs");
+    expect(budget).toHaveLength(2);
+    for (const c of budget) expect(c.slice(1)).toEqual(["document-pdf-export-docs", `user:${ACTOR}`, 100, 3600, true]);
+  });
+  it("refuses when the budget is exhausted, without downloading or auditing a download", async () => {
+    mocks.rate.mockImplementation(async (_a: unknown, scope: string) => scope !== "document-pdf-export-docs");
+    const res = await exportReq({ documentIds: [DOC_PDF] });
+    expect(res.status).toBe(429);
+    expect(storageCalls).toEqual([]);
+    expect(audited("document_download")).toHaveLength(0);
+  });
+  it("is not charged for unauthorised or invalid selections", async () => {
+    await exportReq({ documentIds: [FOREIGN_DOC] });
+    rows = rows.map((r) => ({ ...r, file_size: 30 * 1024 * 1024 }));
+    await exportReq({ documentIds: [DOC_PDF] });
+    expect(limiterCalls("document-pdf-export-docs")).toHaveLength(0);
+  });
+});
+
+describe("durable audit gate", () => {
+  it("withholds the PDF when the event could not be persisted to the chain or the outbox", async () => {
+    mocks.durable.mockResolvedValue(false);
+    const res = await exportReq({ documentIds: [DOC_PDF] });
+    expect(res.status).toBe(503);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toMatchObject({ error: "audit_unavailable" });
+    expect(activeExportCount()).toBe(0);
+  });
+  it("records the event before the response is created", async () => {
+    let recordedFirst = false;
+    mocks.durable.mockImplementation(async () => { recordedFirst = true; return true; });
+    const res = await exportReq({ documentIds: [DOC_PDF] });
+    expect(recordedFirst).toBe(true);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("size and concurrency bounds", () => {
+  it("accepts stored objects up to the 25 MiB bucket limit and refuses larger ones before downloading", async () => {
+    rows = rows.map((r) => r.id === DOC_PDF ? { ...r, file_size: 20 * 1024 * 1024 } : r);
+    expect((await exportReq({ documentIds: [DOC_PDF] })).status).toBe(200);
+    rows = rows.map((r) => r.id === DOC_PDF ? { ...r, file_size: 25 * 1024 * 1024 + 1 } : r);
+    storageCalls = [];
+    expect((await exportReq({ documentIds: [DOC_PDF] })).status).toBe(413);
+    expect(storageCalls).toEqual([]);
+  });
+  it("refuses an object whose real size exceeds the limit even if the row under-reports it", async () => {
+    objects.set(`${PATIENT}/k1/report.pdf`, new Uint8Array(25 * 1024 * 1024 + 1));
+    expect((await exportReq({ documentIds: [DOC_PDF] })).status).toBe(413);
+  });
+  it("caps concurrent exports per instance and returns every slot afterwards", async () => {
+    // Hold the first two exports inside Storage so they occupy both slots.
+    const gates: Array<() => void> = [];
+    const admin = mocks.admin();
+    const realFrom = admin.storage.from;
+    mocks.admin.mockReturnValue({
+      ...admin,
+      storage: { from: () => ({ ...realFrom(), download: async (key: string) => {
+        await new Promise<void>((r) => gates.push(r));
+        return realFrom().download(key);
+      } }) },
+    });
+    const first = exportReq({ documentIds: [DOC_PDF] });
+    const second = exportReq({ documentIds: [DOC_JPG] });
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    expect(activeExportCount()).toBe(2);
+
+    const third = await exportReq({ documentIds: [DOC_PDF] });
+    expect(third.status).toBe(503);
+    expect(third.headers.get("retry-after")).toBe("5");
+    expect(await third.json()).toMatchObject({ error: "export_busy" });
+
+    gates.forEach((open) => open());
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(activeExportCount()).toBe(2); // still held while the PDFs stream
+    await bytesOf(a); await bytesOf(b);
+    expect(activeExportCount()).toBe(0);
+  });
+  it("returns the slot on every failure path", async () => {
+    await exportReq({ documentIds: [DOC_HEIC] });
+    mocks.durable.mockResolvedValue(false);
+    await exportReq({ documentIds: [DOC_PDF] });
+    objects.delete(`${PATIENT}/k2/scan.jpg`);
+    await exportReq({ documentIds: [DOC_JPG] });
+    expect(activeExportCount()).toBe(0);
   });
 });
