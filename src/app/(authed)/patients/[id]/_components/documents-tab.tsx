@@ -7,7 +7,24 @@ import { optimiseDocumentImage } from "@/lib/documents/optimise";
 
 const BUCKET = "patient-documents";
 
-type Doc = { id: string; category: string; original_filename: string; file_size: number; uploaded_at: string };
+type Doc = { id: string; category: string; original_filename: string; mime_type?: string | null; file_size: number; uploaded_at: string };
+
+// Must match PDF_EXPORT_MAX_DOCUMENTS on the server (pdf-export.ts is server-only).
+const MAX_EXPORT_DOCUMENTS = 20;
+
+// HEIC photos can't be decoded server-side yet; offer View instead of PDF.
+function canExportPdf(d: Doc): boolean {
+  const m = (d.mime_type ?? "").toLowerCase();
+  return m !== "image/heic" && m !== "image/heif";
+}
+
+// Read the download name from Content-Disposition (RFC 5987 form first).
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+  if (star) { try { return decodeURIComponent(star); } catch { /* fall through */ } }
+  return /filename="([^"]+)"/i.exec(header)?.[1] ?? fallback;
+}
 
 // Map server error codes to messages a clinician can act on. Falls back to a
 // generic line for anything unexpected (the old code surfaced raw codes).
@@ -57,12 +74,18 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
   const [removeReason, setRemoveReason] = useState("");
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   async function refresh() {
     const res = await fetch(`/api/v1/patients/${patientId}/documents`, { credentials: "same-origin" });
     if (res.ok) {
       const j = await res.json();
-      setDocs(j.documents ?? []);
+      const list: Doc[] = j.documents ?? [];
+      setDocs(list);
+      // Drop selections for documents that are no longer listed.
+      setSelected((prev) => prev.filter((id) => list.some((d) => d.id === id)));
       setUploadsAvailable(j.uploadsAvailable === true);
     } else { setUploadsAvailable(null); }
   }
@@ -135,6 +158,44 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
     if (!res.ok) return;
     const j = await res.json();
     window.open(j.url, "_blank", "noopener,noreferrer");
+  }
+
+  // Generate the PDF on demand and save it. The server streams it with
+  // no-store headers; the bytes only live in this tab's memory until saved.
+  async function downloadPdf(documentIds: string[]) {
+    if (exporting || documentIds.length === 0) return;
+    setExporting(true); setExportError(null);
+    try {
+      const res = await fetch(`/api/v1/patients/${patientId}/documents/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ documentIds }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setExportError(j.message && j.message !== "Request failed." ? j.message : "Couldn't create the PDF — please try again.");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filenameFromDisposition(res.headers.get("content-disposition"), "documents.pdf");
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    } catch {
+      setExportError("Couldn't create the PDF — please check your connection and try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= MAX_EXPORT_DOCUMENTS ? prev : [...prev, id]);
   }
 
   // Edit the base name only — the extension is shown locked beside the field
@@ -215,7 +276,21 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
       </div>
 
       <div className="card">
-        <h3 className="section-title mb-3">Documents on file</h3>
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h3 className="section-title">Documents on file</h3>
+          {docs.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {selected.length > 0 ? <span className="text-xs text-text-secondary">{selected.length} selected</span> : null}
+              <button type="button" className="btn-secondary" disabled={exporting || selected.length === 0}
+                      onClick={() => downloadPdf(selected)}>
+                {exporting ? "Preparing PDF…" : selected.length > 1 ? `Download ${selected.length} as one PDF` : "Download selected as PDF"}
+              </button>
+              {selected.length > 0 ? <button type="button" className="btn-secondary" disabled={exporting} onClick={() => setSelected([])}>Clear</button> : null}
+            </div>
+          ) : null}
+        </div>
+        {exportError ? <p role="alert" className="text-state-danger text-sm mb-2">{exportError}</p> : null}
+        {selected.length >= MAX_EXPORT_DOCUMENTS ? <p className="text-xs text-text-secondary mb-2">Up to {MAX_EXPORT_DOCUMENTS} documents can be combined at once.</p> : null}
         {docs.length === 0 ? <p className="text-text-secondary text-sm">No documents yet.</p> : (
           <ul className="divide-y divide-border-subtle">
             {docs.map((d) => {
@@ -262,15 +337,26 @@ export function DocumentsTab({ patientId }: { patientId: string }) {
                   </div>
                 ) : (
                   <>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex items-start gap-2">
+                      <input type="checkbox" className="mt-1 shrink-0"
+                             aria-label={`Select ${d.original_filename} for PDF download`}
+                             checked={selected.includes(d.id)}
+                             disabled={exporting || !canExportPdf(d) || (!selected.includes(d.id) && selected.length >= MAX_EXPORT_DOCUMENTS)}
+                             title={canExportPdf(d) ? undefined : "HEIC photos can't be converted to PDF yet"}
+                             onChange={() => toggleSelected(d.id)} />
+                      <div className="min-w-0">
                       <div className="font-medium truncate">{d.original_filename}</div>
                       <div className="text-xs text-text-secondary">
                         {d.category.replace(/_/g, " ")} · {(d.file_size / 1024).toFixed(0)} KB · {new Date(d.uploaded_at).toLocaleString()}
+                      </div>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                       <button className="btn-secondary" onClick={() => startRename(d)}>Rename</button>
                       <button className="btn-secondary" onClick={() => openDoc(d.id)}>View</button>
+                      <button className="btn-secondary" disabled={exporting || !canExportPdf(d)}
+                              title={canExportPdf(d) ? undefined : "HEIC photos can't be converted to PDF yet — use View"}
+                              onClick={() => downloadPdf([d.id])}>Download PDF</button>
                       <button className="btn-secondary text-state-danger" onClick={() => startRemove(d)}>Remove</button>
                     </div>
                   </>

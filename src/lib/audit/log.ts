@@ -152,7 +152,9 @@ function isTransientAuditError(err: { code?: string; message?: string }): boolea
   return err.code === "40001" || msg.includes("timeout") || msg.includes("temporar") || msg.includes("upstream");
 }
 
-async function enqueueAudit(input: AuditInput, reason: string): Promise<void> {
+// Returns true when the event row was persisted to the outbox. writeAudit
+// ignores the result (unchanged behaviour); writeAuditDurable relies on it.
+async function enqueueAudit(input: AuditInput, reason: string): Promise<boolean> {
   const admin = getSupabaseAdmin();
   logSupabaseCall({ caller: "enqueueAudit", client: "admin", action: "insert", target: "audit_log_outbox" });
   const { error } = await admin.from("audit_log_outbox").insert({
@@ -162,7 +164,9 @@ async function enqueueAudit(input: AuditInput, reason: string): Promise<void> {
   });
   if (error) {
     console.error("[audit] outbox enqueue failed", { reason, error: error.message, code: (error as { code?: string }).code });
+    return false;
   }
+  return true;
 }
 
 export type OutboxDrainSummary = {
@@ -299,14 +303,34 @@ async function writeAuditImmediate(input: AuditInput): Promise<boolean> {
   return false;
 }
 
+// Where an audit event ended up: the hash chain, the outbox (drained into the
+// chain by the cron), or nowhere.
+export type AuditPersistence = "chain" | "outbox" | "lost";
+
 export async function writeAudit(input: AuditInput): Promise<void> {
+  await persistAudit(input);
+}
+
+// For actions that must not happen unless they are on record (e.g. releasing
+// a patient document export). Resolves true only when the event was durably
+// persisted to the chain or to the outbox; never throws. Same retry, circuit
+// and outbox path as writeAudit — it only reports the outcome.
+export async function writeAuditDurable(input: AuditInput): Promise<boolean> {
+  try {
+    return (await persistAudit(input)) !== "lost";
+  } catch (err) {
+    console.error("[audit] durable write failed", { action: input.action, error: err instanceof Error ? err.message : String(err) });
+    return false;
+  }
+}
+
+async function persistAudit(input: AuditInput): Promise<AuditPersistence> {
   // Stamp the event time on the FIRST attempt so retries and the outbox carry
   // the original moment, not whenever the write finally succeeded.
   if (!input.occurredAt) input = { ...input, occurredAt: new Date().toISOString() };
 
   if (Date.now() < auditCircuitOpenUntil) {
-    await enqueueAudit(input, "circuit_open");
-    return;
+    return (await enqueueAudit(input, "circuit_open")) ? "outbox" : "lost";
   }
 
   // NOTE: we deliberately do NOT drain the outbox here. Draining is the cron's
@@ -319,7 +343,7 @@ export async function writeAudit(input: AuditInput): Promise<void> {
       const remainingBudget = AUDIT_TIMEOUT_BUDGET_MS - (Date.now() - start);
       if (remainingBudget <= 0) throw new Error("audit_timeout_budget_exceeded");
       const ok = await withTimeout(writeAuditImmediate(input), remainingBudget);
-      if (ok) return;
+      if (ok) return "chain";
       throw new Error("audit_write_failed");
     } catch (err) {
       const e = err as { code?: string; message?: string };
@@ -327,12 +351,12 @@ export async function writeAudit(input: AuditInput): Promise<void> {
       if (!transient || attempt === MAX_TRANSIENT_RETRIES - 1) {
         auditCircuitOpenUntil = Date.now() + 10_000;
         console.error("[audit] degraded_to_outbox", { action: input.action, transient, error: e.message });
-        await enqueueAudit(input, transient ? "transient_exhausted" : "non_transient");
-        return;
+        return (await enqueueAudit(input, transient ? "transient_exhausted" : "non_transient")) ? "outbox" : "lost";
       }
       await sleep(TRANSIENT_BACKOFF_MS * (attempt + 1));
     }
   }
+  return "lost"; // unreachable: the last attempt always returns above
 }
 
 // Chain verification. Used by the daily cron (AC-7) and the
