@@ -17,7 +17,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 
 const repo = process.cwd();
-const oldRef = process.argv[2] ?? "fe6e636";
+// The last commit on zod 3 (full id, so a shallow or ambiguous checkout cannot pick another).
+const oldRef = process.argv[2] ?? "fe6e636f1b54ebb700532fbe0dcb83d51d98594a";
 const work = join(repo, ".zod-diff");
 const oldRoot = join(work, "old");
 
@@ -37,6 +38,13 @@ function sh(cmd, args, opts = {}) {
 
 rmSync(oldRoot, { recursive: true, force: true });
 mkdirSync(oldRoot, { recursive: true });
+// The baseline may be missing from a checkout of a branch it was squashed
+// out of; GitHub still serves it by id (it stays reachable from the PR ref).
+try {
+  execFileSync("git", ["cat-file", "-e", `${oldRef}^{commit}`], { stdio: "ignore" });
+} catch {
+  execFileSync("git", ["fetch", "--depth=1", "origin", oldRef], { stdio: "inherit" });
+}
 // The old source tree, exactly as committed.
 const tar = execFileSync("git", ["archive", oldRef, "src"], { maxBuffer: 1 << 30 });
 execFileSync("tar", ["-x", "-C", oldRoot], { input: tar });
