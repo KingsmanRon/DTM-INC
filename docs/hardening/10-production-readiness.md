@@ -1,48 +1,77 @@
 # Production readiness
 
+Updated 2026-12-09, after the dependency upgrade and final hardening.
+
 **Verdict: not production-ready yet.** The code is ready for staging. Every
-local gate passes (`05-qualification.md`), but the evidence needed for
-production does not exist yet. Six items have to be closed in staging or
-production, each with the practice's approval.
+local gate passes (`05-qualification.md`):
+
+- 319 unit tests;
+- 335 database tests, across 9 suites including authorisation and the 1,700-recipient stress test;
+- the type check, lint and production build;
+- `npm audit` at 0.
+
+Production cannot be qualified from here. Its migration history has to be
+reconciled before anything is applied, and the items below need staging or
+production access, each with the practice's approval.
 
 ## What the evidence supports
 
-- The SMS outbox can't double-send or silently lose a message:
-  - claims are atomic;
-  - every message has a dedupe key;
-  - an unknown outcome is reconciled by reference, not resent;
-  - unresolvable messages go to a doctor-reviewed queue.
-- Spend is bounded in the database: kill switch, daily, monthly and per-campaign
-  limits, a doctor approves an exact snapshot, and public booking
-  confirmations have their own caps.
-- The Zoom Connect contract is documented from the official sources. Every
-  failure mode the brief names has a test, all against mocks.
-- Referrals no longer depend on ACCESS:
-  - reception capture, referrer links, quarantined documents, a DB-enforced
-    lifecycle and human-confirmed linking all work on the native model;
-  - ACCESS history is backfilled, and nothing is deleted.
-- Booking tokens stay out of URLs, logs and Referer headers. Rate limiting is
-  shared across instances.
+- **No known dependency advisories.** Next.js 15.5.29, zod 4, sharp 0.35 and
+  vitest 5 were upgraded without `--force`, and the full suite was re-run.
+- **The SMS outbox cannot double-send or silently lose a message.**
+  - Claims are atomic, and every message has a dedupe key.
+  - A dead worker's late answer is ignored.
+  - An ambiguous submission is reconciled by reference. If it cannot be
+    found, it goes to a doctor-reviewed queue. It is **never requeued
+    automatically** (N11).
+- **Campaign spend is bounded and predictable** (N12).
+  - Approval counts the money already spent, other approved campaigns,
+    queued and claimed messages, and a reserve for reminders and
+    confirmations, for both the practice day and the month.
+  - A campaign must start by 18:00.
+  - Anything not sent by the end of its approved day is closed and reported,
+    not carried into the next day.
+- **Minors get birthday wishes only through a verified parent or legal
+  guardian** recorded by staff (N13). The number on a child's file is never
+  assumed to be a guardian's.
+- **Referrals no longer depend on ACCESS.** ACCESS history is backfilled, and
+  nothing is deleted.
+- **Booking tokens stay out of URLs and logs**, and rate limiting is shared
+  across instances.
 
 ## Blocking items before production
 
 | # | Item | Owner | How |
 | --- | --- | --- | --- |
-| 1 | Read-only production baseline (DTM's project was not reachable from this session) | Practice / engineer | Runbook §2 |
-| 2 | Confirm the Zoom Connect base URL with a read-only balance call | Engineer | Runbook §4 |
-| 3 | End-to-end signed uploads to real Storage (reception and referrer), and the referral flow on staging | Engineer | Runbook §7 on staging |
-| 4 | Real delivery-report callback validated, or the webhook left unconfigured (polling suffices) | Engineer | Runbook §4, finding N2 |
-| 5 | Dependency advisories on the base branch: Next.js (critical), sharp, zod and others | Engineer | Separate upgrade change, with its own regression run (N7) |
-| 6 | Set spend limits to the practice's real volumes and send one test SMS to a practice phone | Doctor | `/messages` → Settings; cost assessment |
+| 1 | **Reconcile the migration history.** Production records 4 versions, so `db push` would replay ~66 migrations. Steps: run the probe and the definition diff, rehearse on a PITR restore, repair the history, then apply exactly six migrations. | Engineer, with owner approval | `11-schema-reconciliation.md` Phases 0–4 and 6 (N14) |
+| 2 | **Install and qualify `pg_cron` and `pg_net`, and schedule the 5-minute tick.** Campaigns depend on it: messages unsent by the end of their day are closed, and the daily Vercel cron alone would leave most of a large campaign unsent. | Engineer | Phase 5; runbook §5 |
+| 3 | Confirm the Zoom Connect base URL with a read-only balance call | Engineer | Runbook §4 |
+| 4 | End-to-end signed uploads to real Storage (reception and referrer), and the referral flow on staging | Engineer | Runbook §7 on staging |
+| 5 | Validate a real delivery-report callback, or leave the webhook unconfigured (polling suffices) | Engineer | Runbook §4, finding N2 |
+| 6 | Set spend limits to the practice's real volumes and send one test SMS to a practice phone. A 1,700-recipient closure notice needs a daily limit of at least ~1,700 plus the reserve on its day. | Doctor | `/messages` → Settings; `09-cost-assessment.md` |
 
 ## Non-blocking follow-ups
 
+- **A UI to record or revoke a minor's verified guardian, and to set birthday
+  opt-in.** The database functions exist and are tested. Until there is a UI,
+  minors simply get no birthday SMS, which is the safe default.
 - Sweep unfinalized objects under `referrals/` older than one day (N6).
-- Add a test for the `appointments_in_closure` recipient query.
 - Remove the unused ACCESS accept/decline routes once the rollback window has passed (N8).
-- Decide whether to keep the ACCESS adapter running at all. The ADR makes it optional; the decision is the practice's.
+- Decide whether to keep the ACCESS adapter running. The ADR makes it optional.
+- Seven pre-existing lint warnings, in files this change does not touch.
 
 ## Approvals still required (not done)
 
-Applying migrations to production, deploying, running the DOB backfill,
-scheduling the tick, switching SMS on, and merging into the default branch.
+None of the following has been done:
+
+- repairing the production migration history;
+- installing extensions;
+- applying migrations;
+- deploying;
+- running the DOB backfill;
+- scheduling the tick;
+- switching SMS on;
+- sending any real SMS;
+- merging.
+
+PR #133 stays a draft until the blocking items are independently qualified.
