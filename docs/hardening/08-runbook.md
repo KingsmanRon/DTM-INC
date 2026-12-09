@@ -4,13 +4,18 @@ Every step that changes production (migrations, deploy, real SMS) needs explicit
 approval from the practice owner. Nothing in this branch has been applied to
 production.
 
+For the 11 December 2026 release, `docs/release/06-deployment-runbook.md` is
+the controlling sequence (gates, exact commands, CLI 3.5.0 syntax) and
+`docs/release/07-rollback-runbook.md` the rollback. This document remains the
+reference for the individual steps.
+
 ## 1. Order
 
 | Step | What | Reversible? |
 | --- | --- | --- |
 | 0 | Read-only baseline (§2) and migration probe (`11-schema-reconciliation.md` Phase 1) | n/a |
-| 1 | Back up the database (Supabase PITR and dumps, Phase 0) | n/a |
-| 1a | Prove the baseline, rehearse on a restored copy, repair the migration history (Phases 2 to 4) | `migration repair --status reverted` |
+| 1 | Record the newest Supabase backup (PITR only if the add-on is on) and take logical dumps (Phase 0) | n/a |
+| 1a | Prove the baseline with the inspection package, repair the migration history (Phases 2 and 4; rehearsed on synthetic data) | `migration repair --remote --status reverted` |
 | 1b | Install and qualify `pg_cron` and `pg_net` (Phase 5) | Drop the extensions |
 | 2 | Apply the six pending migrations (§3, Phase 6) | Additive. See §8 |
 | 3 | Set environment variables (§6) and deploy the app | Redeploy the previous build |
@@ -49,7 +54,7 @@ select count(*) filter (where date_of_birth is null) as no_dob, count(*) as tota
 **Do not run `supabase db push` until the migration history has been repaired.**
 Production records only 4 versions, so `db push` would try to replay about 66
 historical migrations. Follow `11-schema-reconciliation.md` Phases 0 to 5
-first. After the repair, `supabase db push --dry-run` must list exactly these
+first. After the repair, `npx -y supabase@3.5.0 db push --remote --skip-vault --dry-run` must list exactly these
 pending migrations, in filename order:
 
 - `20261207090000_booking_audit_actions.sql` and `20261207090100_practice_booking.sql`: the booking tables (production has no `appointments`).
@@ -92,6 +97,11 @@ settles every message.
 
 Reminders, birthdays and reconciliation need a frequent tick. The Vercel cron
 (`vercel.json`, daily at 06:15 UTC) is only a fallback.
+
+Qualified locally and documented with the exact production commands,
+monitoring query and watchdog alert in `docs/release/worker/README.md`. Add
+the secret through the dashboard's Vault page rather than `vault.create_secret`
+in the SQL editor, so its value never appears in query text.
 
 ```sql
 select vault.create_secret('<CRON_SECRET value>', 'dtm_cron_secret');

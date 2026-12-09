@@ -20,6 +20,10 @@
 //   no_objects  nothing it creates survives on its own: data/grant-only, or
 //               every object was replaced or dropped by a later migration.
 //               Judge it with its neighbours (and by reading it).
+// Only objects a migration introduces decide present/absent. Objects it only
+// redefines (create or replace, drop-and-create) existed before it, so their
+// presence proves nothing; they are counted in `redefined`, and any that is
+// missing makes the version partial (drift).
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -40,8 +44,26 @@ function strip(sql) {
     .replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-const final = new Map(); // key -> { kind, schema, name, table?, owner, present }
-const set = (key, v) => final.set(key, v);
+const final = new Map(); // key -> { kind, schema, name, table?, owner, present, redefines }
+// An object a migration re-creates while an earlier one's is still in place
+// (create or replace function, drop-and-create policy) proves nothing about
+// whether that migration ran: it existed before. Such objects are reported,
+// but only objects a migration introduces decide its state.
+const set = (key, v) => {
+  const prev = final.get(key);
+  // Live from an earlier migration, or dropped by this same migration just
+  // before it re-creates it (drop policy if exists ...; create policy ...).
+  const live = prev && (prev.kind !== "none" || (prev.wasLive && prev.droppedBy === v.owner));
+  const redefines = live && prev.owner !== v.owner ? prev.owner : null;
+  // origin: the migration that first introduced the object.
+  final.set(key, { ...v, redefines, origin: redefines ? prev.origin ?? prev.owner : v.owner });
+};
+// A drop leaves a marker, so a re-create in the same migration still counts
+// as a redefinition. Markers are never expected to exist.
+const drop = (key, version) => {
+  const p = final.get(key);
+  if (p) final.set(key, { kind: "none", schema: p.schema, table: p.table, owner: p.owner, origin: p.origin, wasLive: p.kind !== "none", droppedBy: version });
+};
 
 for (const file of files) {
   const version = file.split("_")[0];
@@ -85,7 +107,7 @@ for (const file of files) {
       set(`col:${schema}.${table}.${unq(c[1])}`, { kind: "column", schema, name: unq(c[1]), table, owner: version, present: true });
     }
     for (const c of m[3].matchAll(new RegExp(String.raw`drop\s+column\s+(?:if\s+exists\s+)?(${ident})`, "gi"))) {
-      final.delete(`col:${schema}.${table}.${unq(c[1])}`);
+      drop(`col:${schema}.${table}.${unq(c[1])}`, version);
     }
   });
   push(new RegExp(String.raw`create\s+policy\s+(${ident})\s+on\s+${qname}`, "gi"), (m) => {
@@ -99,31 +121,31 @@ for (const file of files) {
   // Drops remove the expectation, whichever migration created the object.
   push(new RegExp(String.raw`drop\s+(table|view|sequence|index)\s+(?:if\s+exists\s+)?${qname}`, "gi"), (m) => {
     const schema = unq(m[2]) || "public";
-    final.delete(`rel:${schema}.${unq(m[3])}`);
+    drop(`rel:${schema}.${unq(m[3])}`, version);
     // A dropped table takes its columns, indexes, policies and triggers.
     if (m[1].toLowerCase() === "table") {
-      for (const [k, v] of final) if (v.schema === schema && v.table === unq(m[3])) final.delete(k);
+      for (const [k, v] of final) if (v.kind !== "none" && v.schema === schema && v.table === unq(m[3])) drop(k, version);
     }
   });
   push(new RegExp(String.raw`drop\s+function\s+(?:if\s+exists\s+)?${qname}`, "gi"), (m) => {
     // Overloads share a name: dropping one signature may leave another. Only
     // forget the function if no later create brings it back (handled by order).
-    final.delete(`fn:${unq(m[1]) || "public"}.${unq(m[2])}`);
+    drop(`fn:${unq(m[1]) || "public"}.${unq(m[2])}`, version);
   });
   push(new RegExp(String.raw`drop\s+type\s+(?:if\s+exists\s+)?${qname}`, "gi"), (m) => {
-    final.delete(`type:${unq(m[1]) || "public"}.${unq(m[2])}`);
+    drop(`type:${unq(m[1]) || "public"}.${unq(m[2])}`, version);
   });
   push(new RegExp(String.raw`drop\s+policy\s+(?:if\s+exists\s+)?(${ident})\s+on\s+${qname}`, "gi"), (m) => {
-    final.delete(`pol:${unq(m[2]) || "public"}.${unq(m[3])}.${unq(m[1])}`);
+    drop(`pol:${unq(m[2]) || "public"}.${unq(m[3])}.${unq(m[1])}`, version);
   });
   push(new RegExp(String.raw`drop\s+trigger\s+(?:if\s+exists\s+)?(${ident})\s+on\s+${qname}`, "gi"), (m) => {
-    final.delete(`trg:${unq(m[2]) || "public"}.${unq(m[3])}.${unq(m[1])}`);
+    drop(`trg:${unq(m[2]) || "public"}.${unq(m[3])}.${unq(m[1])}`, version);
   });
   push(new RegExp(String.raw`alter\s+table\s+(?:if\s+exists\s+)?${qname}\s+rename\s+to\s+(${ident})`, "gi"), (m) => {
     const schema = unq(m[1]) || "public";
     const from = final.get(`rel:${schema}.${unq(m[2])}`);
-    final.delete(`rel:${schema}.${unq(m[2])}`);
-    if (from) set(`rel:${schema}.${unq(m[3])}`, { ...from, name: unq(m[3]), owner: version });
+    drop(`rel:${schema}.${unq(m[2])}`, version);
+    if (from && from.kind !== "none") set(`rel:${schema}.${unq(m[3])}`, { ...from, name: unq(m[3]), owner: version });
   });
   ops.sort((a, b) => a.at - b.at).forEach((o) => o.run());
 }
@@ -156,26 +178,37 @@ function check(o) {
 
 const rows = [...final.values()].filter((o) => o.kind !== "none").map((o) => {
   const label = o.kind === "none" ? "" : o.kind === "enum_value" ? `${o.name}.${o.value}` : o.table ? `${o.table}.${o.name}` : o.name;
-  return `(${lit(o.owner)}, ${lit(o.kind)}, ${lit(label)}, ${check(o)})`;
+  return `(${lit(o.owner)}, ${lit(o.kind)}, ${lit(label)}, ${check(o)}, ${o.redefines ? "false" : "true"}, ${lit(o.origin ?? o.owner)})`;
 });
 
 process.stdout.write(`-- Generated by scripts/migration-probe.mjs from ${files.length} migrations. Read-only.
-with expected(version, kind, object, present) as (values
+with expected(version, kind, object, present, introduced, origin) as (values
   ${rows.join(",\n  ")}
 ),
 versions(version) as (values ${versions.map((v) => `(${lit(v)})`).join(", ")}),
 recorded as (
   select version from supabase_migrations.schema_migrations
+),
+-- Whether each version's introduced objects are there at all: a redefined
+-- object only counts as drift when the migration that introduced it ran.
+origin_ran as (
+  select version, bool_or(present) as ran from expected where introduced group by version
 )
 select v.version,
        exists (select 1 from recorded r where r.version = v.version) as recorded,
-       case when count(e.kind) = 0 then 'no_objects'
-            when bool_and(e.present) then 'present'
-            when not bool_or(e.present) then 'absent'
+       -- A redefined object that is missing is drift whatever the version:
+       -- it makes the version partial.
+       case when count(*) filter (where not e.introduced and not e.present
+                                    and coalesce((select o.ran from origin_ran o where o.version = e.origin), true)) > 0 then 'partial'
+            when count(e.kind) filter (where e.introduced) = 0 then 'no_objects'
+            when bool_and(e.present) filter (where e.introduced) then 'present'
+            when not bool_or(e.present) filter (where e.introduced) then 'absent'
             else 'partial' end as state,
-       count(e.kind) as objects,
-       count(*) filter (where e.present) as found,
-       string_agg(e.kind || ' ' || e.object, ', ' order by e.kind, e.object) filter (where not e.present) as missing
+       count(e.kind) filter (where e.introduced) as objects,
+       count(*) filter (where e.introduced and e.present) as found,
+       string_agg(e.kind || ' ' || e.object || case when e.introduced then '' else ' (redefined)' end, ', ' order by e.kind, e.object)
+         filter (where not e.present and (e.introduced or coalesce((select o.ran from origin_ran o where o.version = e.origin), true))) as missing,
+       count(e.kind) filter (where not e.introduced) as redefined
   from versions v
   left join expected e on e.version = v.version
  group by v.version

@@ -1,0 +1,7 @@
+inbox rows without a canonical referral	0
+referrals backfilled from ACCESS	140
+backfilled status pending -> received	80
+backfilled status declined -> declined	20
+backfilled status accepted -> accepted	40
+sms_enabled	0
+birthday_enabled	0

@@ -4,6 +4,15 @@ Nothing here has been run against production. Every step that writes to
 production (history repair, extensions, migrations, cron jobs) needs the
 practice owner's explicit approval.
 
+Commands use Supabase CLI 3.5.0 (`npx -y supabase@3.5.0`). In 3.x the local
+database is the default target and a hosted project is chosen with
+`--remote` (the linked project) or `--remote=<ref>`; `--linked`, `--db-url`
+and `--local` are gone or deprecated. `db push` also writes Vault secrets from
+`config.toml` unless `--skip-vault` is given, so every production push below
+carries `--skip-vault`. The whole procedure, Phases 0 to 6, has been rehearsed
+end to end on production-shaped synthetic data: `scripts/release/rehearse-migration.sh`,
+evidence in `docs/release/rehearsal/`.
+
 ## 1. What production looks like
 
 From the owner's read-only inspection (8 December 2026). This session could
@@ -33,15 +42,25 @@ it matches, and only then apply the six pending migrations normally.
 
 ### Phase 0: freeze and back up
 
-1. Confirm point-in-time recovery is enabled, and note the restore window.
-2. Take dumps and store them encrypted, outside the project:
+1. Record the backup position: whether PITR is enabled (do not assume it is;
+   it is a paid add-on), and the time of the newest completed daily backup
+   (`docs/release/prod-inspection/README.md`, "Backup configuration"). That
+   time is the worst-case restore point.
+2. Take a logical backup immediately before Phase 4, to an encrypted location
+   the practice controls (never Git, a developer laptop or a sandbox). It holds
+   real patient data:
    ```bash
-   supabase db dump --linked --schema-only -f prod-schema.sql
-   supabase db dump --linked --role-only -f prod-roles.sql
-   supabase db dump --linked --data-only -f prod-data.sql
+   npx -y supabase@3.5.0 link --project-ref <production ref>
+   npx -y supabase@3.5.0 db dump --remote --role-only -f prod-roles.sql
+   npx -y supabase@3.5.0 db dump --remote -f prod-schema.sql
+   npx -y supabase@3.5.0 db dump --remote --use-copy --data-only -f prod-data.sql
    ```
-3. Record the four recorded versions:
-   `select version, name from supabase_migrations.schema_migrations order by version;`
+   Check that each file is non-empty and that `prod-data.sql` contains
+   `COPY public.patients`. These dumps are what lets a restore keep custom
+   roles, grants and function bodies, which a dashboard restore does too, but
+   only within the same project.
+3. Run the read-only inspection package (`docs/release/prod-inspection/`) and
+   keep its output with the deployment record. q01 gives the recorded versions.
 4. Freeze schema changes made through the dashboard until the deployment is done.
 
 ### Phase 1: read-only inventory
@@ -65,7 +84,14 @@ For each migration file it reports:
 It tracks objects to their final state: dropped objects are not expected, and a
 re-created object belongs to the migration that re-created it. Qualification:
 
-- On a fully migrated local database it reports 53 `present` and 17 `no_objects`.
+- It separates objects a migration introduces from objects it only redefines.
+  Only introduced objects decide `present` or `absent`; a redefined object that
+  is missing although its original migration ran makes the migration
+  `partial`.
+- On a fully migrated local database it reports 46 `present` and 24 `no_objects`;
+  on the baseline, 40 `present`, 24 `no_objects` and the six pending `absent`.
+- Mutation tests: dropping `billing_export_items` makes `0036` and `0041`
+  `absent`; dropping one redefined audit policy makes `0057` `partial`.
 - In a rolled-back transaction that dropped two tables, it reported the owning migration as `partial` and named the missing indexes.
 
 **Expected result:**
@@ -82,65 +108,79 @@ exactly the missing or extra objects. Have it reviewed, and re-run the probe.
 ### Phase 2: prove the baseline matches (definitions, not just names)
 
 The probe checks that objects exist. It does not check what they contain.
-Before repairing history, compare definitions:
+Before repairing history, compare definitions with the inspection package:
 
-1. Build the baseline locally. Apply the migrations up to and including
-   `20261016071633` to a fresh local database: temporarily move the six pending
-   files out of `supabase/migrations`, then run `supabase db reset --local`.
-2. Compare the production schema with it. Load `prod-schema.sql` into a scratch
-   local database and run `migra`, or `supabase db diff`, between the two
-   databases. Ignore Supabase-managed schemas (`auth`, `storage`, `realtime`,
-   `extensions`, `graphql*`, `vault`).
-3. Compare function bodies. Run this on both databases and diff the output:
-   ```sql
-   select p.proname, pg_get_function_identity_arguments(p.oid) as args,
-          md5(pg_get_functiondef(p.oid)) as def_md5
-     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' and p.prokind = 'f'
-    order by 1, 2;
+1. The baseline is already built and committed:
+   `docs/release/prod-inspection/expected/baseline.tsv` (every migration up to
+   and including `20261016071633`, built locally by the rehearsal script).
+2. Compare production with it:
+   ```bash
+   node scripts/release/compare-inspection.mjs docs/release/prod-inspection/expected/baseline.tsv prod-inspection.tsv
    ```
-4. Every difference must be explained.
+   It compares columns, constraints, indexes, RLS policies, table and column
+   grants, function definitions (`md5` of the definition and of the body),
+   EXECUTE grants, SECURITY DEFINER and `search_path`, triggers, types, views,
+   storage bucket configuration and storage policies. Expected: only q01 (the
+   history) and platform noise listed in the package README.
+3. Every difference in `public` must be explained.
    - **Production-only objects or hotfixes:** capture them in a new migration
      (`<timestamp>_capture_production_drift.sql`). The repository must describe
      production before anything new is applied.
    - **Objects missing from production:** handle them as in Phase 1.
 
-### Phase 3: rehearse on a restored copy
+### Phase 3: rehearse
 
-Restore the Phase 0 backup into a **new, access-restricted project** in the
-same organisation and region (Supabase "Restore to a new project" from PITR).
-This copy holds real patient data. Limit access to the people who already have
-production access, keep it no longer than the rehearsal, and delete it
-afterwards.
+**Done, on synthetic data** (`scripts/release/rehearse-migration.sh`, evidence
+in `docs/release/rehearsal/`). On a local database built to the baseline,
+seeded to production's shape (1,741 active patients, ACCESS inbox, referrals,
+documents, notes, audit chain) and cut down to 4 recorded versions, it runs
+Phases 1 to 6 and §3 and proves: record counts unchanged, patient rows and the
+audit chain byte-identical, one canonical referral per inbox row with the
+status mapping, SMS and birthdays off, DOB dry run writes nothing, pgTAP
+passes on the migrated data-bearing database, the result equals a clean build
+with 0 schema differences, and a pre-migration backup restores to an identical
+schema with identical counts.
 
-On the copy, run Phases 1 to 6 end to end and record:
+**Real-data rehearsal: not done, needs owner approval.** The only Supabase way
+to rehearse on production data is to restore a backup into a new project,
+which is billed as an extra project and puts real patient data in a second
+place. If the owner approves it: same organisation and region, access limited
+to people who already have production access, deleted the same day. Do not
+copy production data anywhere else. Without it, the production inspection
+(Phase 2) is what shows production equals the rehearsed baseline.
 
-- the time each step takes;
-- that `patients`, `access_referral_inbox` and `audit_log` row counts are unchanged;
-- that the native referrals backfill creates one `referrals` row per inbox row;
-- the date-of-birth backfill dry-run counts.
-
-Then run the read-only checks in §3.
-
-Do not run the pgTAP suites on any copy that holds real data. They insert
-fixture rows with fixed identifiers. They are qualified locally (see
-`05-qualification.md`).
+Do not run the pgTAP suites on any database that holds real data. They insert
+fixture rows with fixed identifiers.
 
 ### Phase 4: repair the history (metadata only)
 
 ```bash
-supabase link --project-ref <production ref>
-supabase migration list            # remote column shows the 4 recorded versions
-supabase migration repair --status applied 0001 0002 0003 … 20261016071633   # baseline versions only
-supabase migration list            # only the six pending versions remain unapplied
+npx -y supabase@3.5.0 migration list --remote
 ```
+
+```bash
+VERSIONS=$(awk -F'\t' '$1 !~ /^2026120[78]/ && $2 == "f" {print $1}' prod-probe.tsv | tr '\n' ' '); echo "$VERSIONS" | wc -w
+```
+
+```bash
+npx -y supabase@3.5.0 migration repair --remote --status applied $VERSIONS
+```
+
+```bash
+npx -y supabase@3.5.0 migration list --remote
+```
+
+The first list shows the 4 recorded versions. `VERSIONS` is every baseline
+version the probe reports as not recorded (60 if the 4 recorded ones are baseline versions). The last list
+must show only the six pending versions without a remote entry.
 
 Repair writes rows to `supabase_migrations.schema_migrations` only. Mark only
 the versions that Phases 1 and 2 qualified. A `no_objects` version is marked
 when its neighbours are `present` and its text (data, grants or replaced
 definitions) has been read and judged already reflected.
 
-To undo, run `supabase migration repair --status reverted <version>`.
+To undo, run `npx -y supabase@3.5.0 migration repair --remote --status reverted <versions>`
+(rehearsed in step 16).
 
 ### Phase 5: install and qualify pg_cron and pg_net
 
@@ -180,9 +220,15 @@ then `drop extension pg_net; drop extension pg_cron;`.
 ### Phase 6: apply the six pending migrations
 
 ```bash
-supabase db push --dry-run   # must list exactly these six, in this order
-supabase db push
+npx -y supabase@3.5.0 db push --remote --skip-vault --dry-run
 ```
+
+```bash
+npx -y supabase@3.5.0 db push --remote --skip-vault
+```
+
+The dry run must list exactly these six, in this order. The push asks for
+confirmation; answer it at the prompt rather than with `--yes`.
 
 1. `20261207090000_booking_audit_actions.sql`
 2. `20261207090100_practice_booking.sql`
@@ -197,12 +243,17 @@ If `--dry-run` lists anything else, stop and return to Phase 1.
 
 - Re-run the probe. Every version should be `recorded`, and every state `present` or `no_objects`.
 - Run the runbook §2 "after" queries: inbox-to-referral parity, `sms_enabled = false`, and DOB counts.
-- Check the exposure surface, which matches `data_api_exposure.test.sql`:
+- Re-run the inspection package and compare it with `expected/after-deploy.tsv`.
+- Check the exposure surface, which matches `data_api_exposure.test.sql`.
+  Extension members (`pg_trgm` installs about 31 functions in `public`) are
+  excluded, as in the test:
   ```sql
   select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'EXECUTE');   -- expect none
-  select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname = 'public' and c.relkind = 'r' and has_table_privilege('anon', c.oid, 'SELECT'); -- expect none
+   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'EXECUTE')
+     and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e');   -- expect none
+  select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind = 'r' and has_table_privilege('anon', c.oid, 'SELECT');
+  -- expect only audit_maintenance_locks (RLS on, no policy, returns no rows; pre-existing, revoke after go-live)
   ```
 
 ## 4. If something goes wrong
@@ -211,6 +262,7 @@ If `--dry-run` lists anything else, stop and return to Phase 1.
 - **Phase 4:** run `migration repair --status reverted` on the versions just marked.
 - **Phase 5:** unschedule the jobs and drop the extensions.
 - **Phase 6:** every pending migration is additive, so fix forward with a new
-  migration (runbook §8). Restoring from PITR is the last resort, because it
-  discards every write made since the restore point. Record that point before
-  starting Phase 6.
+  migration (runbook §8). Restoring a backup is the last resort: it replaces
+  the whole project, takes it offline while it runs, and discards every write
+  since the backup (up to about 24 hours with daily backups and no PITR).
+  Record the backup time from Phase 0 before starting Phase 6.
