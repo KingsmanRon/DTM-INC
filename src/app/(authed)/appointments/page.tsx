@@ -21,6 +21,7 @@ type Row = {
   is_existing_patient: boolean;
   suggested_patient_id: string | null;
   confirmation_sms_status: string | null;
+  booked_via: "public" | "reception";
   cancelled_via: string | null;
   cancel_reason: string | null;
   appointment_types: { name: string } | null;
@@ -36,9 +37,10 @@ type Closure = {
 };
 
 const SMS_LABEL: Record<string, string> = {
+  queued: "SMS queued", capped: "SMS limit reached", unsupported: "SMS unavailable for this number",
   sent: "SMS sent",
   failed: "SMS failed",
-  not_configured: "SMS not set up",
+  not_configured: "SMS unavailable",
 };
 
 // Reception's day list of in-person appointments booked online, plus the days
@@ -56,12 +58,12 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
   const date = wanted && isLocalDate(wanted) ? wanted : today;
 
   const supabase = await getSupabaseServer();
-  const [{ data: rows }, { data: closures }, { data: locations }, { count: upcoming }] = await Promise.all([
+  const [{ data: rows, error: listError }, { data: closures, error: closureError }, { data: locations, error: locationError }, { count: upcoming }] = await Promise.all([
     supabase
       .from("appointments")
       .select(
         "id, reference, starts_at, ends_at, status, patient_name, patient_phone, patient_email, is_existing_patient, " +
-          "suggested_patient_id, confirmation_sms_status, cancelled_via, cancel_reason, " +
+          "suggested_patient_id, confirmation_sms_status, booked_via, cancelled_via, cancel_reason, " +
           "appointment_types(name), booking_locations(name)"
       )
       .gte("starts_at", localInstant(date, 0).toISOString())
@@ -91,52 +93,54 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
   const smsReady = smsConfig().enabled;
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-3xl font-semibold heading-tight mb-1">Appointments</h1>
           <p className="text-text-secondary text-sm max-w-2xl">
-            In-person appointments patients booked online at{" "}
-            <Link href="/book" className="text-accent-teal" target="_blank">/book</Link>.{" "}
-            {upcoming ?? 0} booked in the next 7 days.
-            {!bookingEnabled() ? " Online booking is switched off (BOOKING_ENABLED)." : ""}
+            {upcoming !== null && `${upcoming} booked in the next 7 days. `}
+            {bookingEnabled() ? <Link href="/book" className="text-accent-teal">Open public booking</Link> : "Public online booking is currently closed."}
           </p>
         </div>
+        <details className="max-w-sm"><summary className="btn-primary cursor-pointer">New appointment</summary>
+          <div className="mt-2 space-y-2 text-sm"><p>For an accepted referral, open the referral and choose its booking action.</p>
+            <Link prefetch={false} className="btn-secondary" href="/referrals">Open referrals</Link>
+            <p className="text-text-secondary">General telephone and walk-in booking is currently unavailable here.</p></div>
+        </details>
+      </section>
+      <section aria-label="Daily schedule" className="space-y-4">
         <form className="flex flex-wrap items-center gap-2" action="/appointments">
           <Link className="btn-secondary !h-10 !w-10 !p-0 !rounded-full" href={`/appointments?date=${addDays(date, -1)}`} prefetch={false} aria-label="Previous day"><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5l-5 5 5 5" /></svg></Link>
-          <input type="date" name="date" defaultValue={date} className="input !w-auto" />
+          <input key={date} aria-label="Schedule date" type="date" name="date" defaultValue={date} className="input !w-auto" />
           <button className="btn-secondary">Go</button>
           <Link className="btn-secondary !h-10 !w-10 !p-0 !rounded-full" href={`/appointments?date=${addDays(date, 1)}`} prefetch={false} aria-label="Next day"><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M8 5l5 5-5 5" /></svg></Link>
           {date !== today ? <Link className="btn-secondary" href="/appointments" prefetch={false}>Today</Link> : null}
         </form>
-      </section>
-
-      <section className="space-y-2">
         <h2 className="section-title">
           {formatDate(`${date}T10:00:00Z`)}{" "}
-          <span className="text-text-secondary font-normal">({booked.length} booked)</span>
+          <span className="text-text-secondary font-normal">{!listError && `· ${booked.length} booked · ${cancelled.length} cancelled`}</span>
         </h2>
         {closedToday.length > 0 ? (
           <p className="text-sm text-state-warning rounded-lg border border-state-warning/30 bg-state-warning/10 px-3 py-2">
             Blocked for online booking: {closedToday.map((c) => c.reason).join(", ")}
           </p>
         ) : null}
-        {booked.length === 0 ? (
-          <p className="card text-text-secondary text-sm text-center !py-10">No appointments on this day.</p>
+        {listError ? <p className="card text-sm" role="alert">The schedule could not be loaded. Refresh to try again.</p> : booked.length === 0 ? (
+          <p className="card text-text-secondary text-sm text-center !py-10">No booked appointments on this day.</p>
         ) : (
           <ul className="bg-surface-elevated border border-border-subtle rounded-xl divide-y divide-border-subtle overflow-hidden">
             {booked.map((r) => (
-              <li key={r.id} className="flex flex-col gap-2 px-5 py-4 transition-colors hover:bg-bg-primary/60 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
+              <li key={r.id} className="flex flex-col gap-2 px-5 py-4 transition-colors hover:bg-bg-primary/60 lg:flex-row lg:items-start lg:justify-between">
+                <div className="min-w-0 break-words">
                   <div className="font-medium">
                     <span className="font-mono mr-3 text-accent-teal">{formatTime(r.starts_at)}</span>
                     {r.patient_name}
                     <span className="ml-2 text-xs px-2 py-0.5 rounded-full border border-border-subtle text-text-secondary">
-                      {r.is_existing_patient ? "Existing patient" : "New patient"}
+                      Booked · {r.is_existing_patient ? "Existing patient" : "New patient"}
                     </span>
                   </div>
                   <div className="text-xs text-text-secondary mt-1">
-                    {r.appointment_types?.name} · {r.booking_locations?.name} · {formatMobile(r.patient_phone)}
+                    {r.booked_via === "reception" ? "Booked by reception" : "Booked online"} · {r.appointment_types?.name} · {r.booking_locations?.name} · {formatMobile(r.patient_phone)}
                     {r.patient_email ? ` · ${r.patient_email}` : ""} · <span className="font-mono">{r.reference}</span>
                     {r.confirmation_sms_status ? ` · ${SMS_LABEL[r.confirmation_sms_status] ?? r.confirmation_sms_status}` : ""}
                   </div>
@@ -146,7 +150,7 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
                     </Link>
                   ) : null}
                 </div>
-                <div className="flex flex-wrap gap-2 sm:shrink-0">
+                <div className="flex flex-wrap gap-2 max-w-full">
                   <RescheduleAction id={r.id} reference={r.reference} smsReady={smsReady} />
                   <AppointmentRowActions id={r.id} reference={r.reference} smsReady={smsReady} />
                 </div>
@@ -170,11 +174,13 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
       </section>
 
       <section className="space-y-2">
-        <h2 className="section-title">Blocked days</h2>
+        <h2 className="section-title">Practice closures</h2>
         <p className="text-sm text-text-secondary max-w-2xl">
           Theatre days, leave and public holidays. Patients can&rsquo;t book these days online. Appointments already booked
           stay: cancel them above if needed.
         </p>
+        {closureError && <p role="alert">Closures could not be loaded.</p>}
+        {!closureError && !closures?.length && <p className="text-sm text-text-secondary">No upcoming closures.</p>}
         {(closures ?? []).length > 0 ? (
           <ul className="bg-surface-elevated border border-border-subtle rounded-xl divide-y divide-border-subtle overflow-hidden text-sm">
             {(closures ?? []).map((c) => (
@@ -188,7 +194,9 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
             ))}
           </ul>
         ) : null}
-        <ClosureForm today={today} locations={(locations ?? []) as { id: string; name: string }[]} />
+        <details className="card !p-4"><summary className="cursor-pointer font-medium">Add a closure</summary>
+        {locationError ? <p role="alert">Rooms could not be loaded. Refresh before adding a closure.</p> : <ClosureForm today={today} locations={(locations ?? []) as { id: string; name: string }[]} />}
+        </details>
       </section>
     </div>
   );

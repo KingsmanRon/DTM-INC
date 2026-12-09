@@ -4,12 +4,15 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 async function send(url: string, method: "POST" | "DELETE", body?: unknown) {
-  const res = await fetch(url, {
+  let res: Response;
+  try {
+    res = await fetch(url, {
     method,
     credentials: "same-origin",
     headers: body ? { "content-type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
+  } catch { return { ok: false as const, message: "Connection lost. Refresh and check the schedule before trying again." }; }
   if (res.ok) return { ok: true as const, json: (await res.json().catch(() => ({}))) as Record<string, unknown> };
   const json = (await res.json().catch(() => ({}))) as { message?: string; issues?: { message: string }[] };
   return { ok: false as const, message: json.issues?.[0]?.message ?? json.message ?? "Something went wrong. Please try again." };
@@ -25,18 +28,18 @@ export function AppointmentRowActions({ id, reference, smsReady }: { id: string;
 
   if (!open) {
     return (
-      <button type="button" className="btn-secondary text-sm sm:shrink-0" onClick={() => setOpen(true)}>
+      <button aria-label={`Cancel appointment ${reference}`} type="button" className="btn-secondary text-sm sm:shrink-0" onClick={() => setOpen(true)}>
         Cancel
       </button>
     );
   }
   return (
-    <div className="flex flex-col gap-2 sm:w-72">
-      <input className="input text-sm" placeholder="Reason (optional), e.g. Doctor in theatre" maxLength={300}
+    <div className="flex flex-col gap-2 w-full sm:w-72 max-w-full">
+      <input className="input text-sm" aria-label="Cancellation reason (optional)" placeholder="Reason (optional), e.g. Doctor in theatre" maxLength={300}
         value={reason} onChange={(e) => setReason(e.target.value)} />
       <label className="flex items-center gap-2 text-xs text-text-secondary">
         <input type="checkbox" className="check" checked={notify} disabled={!smsReady} onChange={(e) => setNotify(e.target.checked)} />
-        {smsReady ? "SMS the patient to rebook" : "SMS not set up: phone the patient"}
+        {smsReady ? "SMS the patient to rebook" : "SMS unavailable. Phone the patient."}
       </label>
       <div className="flex gap-2">
         <button type="button" className="btn-danger text-sm" disabled={busy}
@@ -71,20 +74,20 @@ export function RescheduleAction({ id, reference, smsReady }: { id: string; refe
   if (!open) {
     return (
       <button type="button" className="btn-secondary text-sm sm:shrink-0" onClick={() => setOpen(true)}>
-        Move
+        Reschedule
       </button>
     );
   }
   return (
-    <div className="flex flex-col gap-2 sm:w-72">
+    <div className="flex flex-col gap-2 w-full sm:w-72 max-w-full">
       <label className="label !mb-0" htmlFor={`mv-${id}`}>New date and time</label>
       <input id={`mv-${id}`} type="datetime-local" step={900} className="input text-sm" value={when}
         onChange={(e) => setWhen(e.target.value)} />
-      <input className="input text-sm" placeholder="Reason (optional)" maxLength={300} value={reason}
+      <input className="input text-sm" aria-label="Rescheduling reason (optional)" placeholder="Reason (optional)" maxLength={300} value={reason}
         onChange={(e) => setReason(e.target.value)} />
       <label className="flex items-center gap-2 text-xs text-text-secondary">
         <input type="checkbox" className="check" checked={notify} disabled={!smsReady} onChange={(e) => setNotify(e.target.checked)} />
-        {smsReady ? "SMS the patient the new time" : "SMS not set up: phone the patient"}
+        {smsReady ? "SMS the patient the new time" : "SMS unavailable. Phone the patient."}
       </label>
       <div className="flex gap-2">
         <button type="button" className="btn-primary text-sm" disabled={busy || !when}
@@ -116,6 +119,7 @@ export function RemoveClosureButton({ id }: { id: string }) {
   return (
     <button type="button" className="text-xs text-text-secondary hover:text-accent-teal" disabled={busy}
       onClick={async () => {
+        if (!window.confirm("Reopen these days for booking?")) return;
         setBusy(true);
         const r = await send(`/api/v1/appointments/closures/${id}`, "DELETE");
         setBusy(false);
@@ -138,7 +142,7 @@ export function ClosureForm({ today, locations }: { today: string; locations: { 
 
   return (
     <form
-      className="card !p-4 grid gap-3 sm:grid-cols-[auto_auto_auto_1fr_auto] sm:items-end"
+      className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -157,7 +161,7 @@ export function ClosureForm({ today, locations }: { today: string; locations: { 
     >
       <div>
         <label className="label" htmlFor="cl-from">From</label>
-        <input id="cl-from" type="date" className="input" min={today} value={startsOn} onChange={(e) => setStartsOn(e.target.value)} required />
+        <input id="cl-from" type="date" className="input" min={today} value={startsOn} onChange={(e) => { setStartsOn(e.target.value); if (endsOn < e.target.value) setEndsOn(e.target.value); }} required />
       </div>
       <div>
         <label className="label" htmlFor="cl-to">To</label>
@@ -176,7 +180,7 @@ export function ClosureForm({ today, locations }: { today: string; locations: { 
           onChange={(e) => setReason(e.target.value)} required />
       </div>
       <button className="btn-primary" disabled={busy}>{busy ? "Blocking…" : "Block days"}</button>
-      {error ? <p className="text-sm text-state-danger sm:col-span-5" role="alert">{error}</p> : null}
+      {error ? <p className="text-sm text-state-danger sm:col-span-full" role="alert">{error}</p> : null}
     </form>
   );
 }

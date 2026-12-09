@@ -1,0 +1,76 @@
+name: Clinical workflow qualification
+on:
+  pull_request:
+    paths:
+      - "src/app/(authed)/appointments/**"
+      - "src/app/(authed)/messages/**"
+      - "src/app/(authed)/patients/*/_components/documents-tab.tsx"
+      - "src/app/book/**"
+      - "scripts/release/clinical-workflow-ui.mjs"
+      - ".github/workflows/clinical-workflow-ui.yml"
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: docker.io
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.5.0
+      - name: Start isolated synthetic stack
+        run: |
+          supabase start -x studio,postgres-meta,edge-runtime,imgproxy,logflare,vector,realtime,mailpit,supavisor
+          supabase test db
+          bash scripts/release/prepare-acceptance.sh
+          supabase status -o env > "$RUNNER_TEMP/local-supabase"
+          source "$RUNNER_TEMP/local-supabase"
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "CRON_SECRET=$(openssl rand -hex 32)"
+            echo "NEXT_PUBLIC_APP_URL=http://localhost:3000"
+          } > .env.local
+      - name: Install UI test tools
+        run: |
+          npm ci
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.58.2
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Capture production baseline and proposed changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+          ACCEPTANCE_AREAS: setup,auth,auth/MFA,clinical UI
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASE_SHA"
+          cp .env.local "$RUNNER_TEMP/baseline/"
+          (cd "$RUNNER_TEMP/baseline" && npm ci)
+          for revision in before after; do
+            if [[ "$revision" == before ]]; then app="$RUNNER_TEMP/baseline"; else app="$GITHUB_WORKSPACE"; fi
+            (cd "$app" && npm run build)
+            (cd "$app" && exec node node_modules/next/dist/bin/next start -H 127.0.0.1) > "$RUNNER_TEMP/app.log" 2>&1 &
+            server=$!
+            trap 'kill "$server" 2>/dev/null || true' EXIT
+            for n in {1..45}; do if curl -fsS http://localhost:3000/book >/dev/null; then break; fi; sleep 1; done
+            CLINICAL_UI_REVISION="$revision" ACCEPTANCE_EVIDENCE="$RUNNER_TEMP/evidence" node scripts/release/acceptance.mjs
+            kill "$server"
+            wait "$server" || true
+            trap - EXIT
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clinical-workflow-evidence
+          path: ${{ runner.temp }}/evidence

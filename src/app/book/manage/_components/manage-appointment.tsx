@@ -217,7 +217,7 @@ function MovePicker({
         startsAt: chosen,
       });
       if (!ok) return setError(json.message ?? "We couldn't move the appointment. Please call the rooms.");
-      await onDone(`Moved to ${formatDate(json.startsAt)}, ${formatTime(json.startsAt)}. We'll confirm by SMS.`);
+      await onDone(`Moved to ${formatDate(json.startsAt)}, ${formatTime(json.startsAt)}.`);
     } finally {
       setBusy(false);
     }

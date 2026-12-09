@@ -9,8 +9,8 @@ type Campaign = {
   status: string;
   recipient_count: number;
   segment_total: number;
-  estimated_credits: number;
-  snapshot_sha256: string | null;
+  estimated_credits?: number;
+  snapshot_sha256?: string | null;
 };
 
 // Approve binds to the exact snapshot shown (hash, counts, estimate); any
@@ -50,6 +50,8 @@ export function CampaignActions({ campaign, isDoctor }: { campaign: Campaign; is
       const json = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) return setError(json.message ?? "That didn't work. Please try again.");
       router.refresh();
+    } catch {
+      setError("Could not confirm the change. Refresh before trying again.");
     } finally {
       setBusy(null);
     }
@@ -93,6 +95,8 @@ export function ReviewActions({ id }: { id: string }) {
       const json = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) return setError(json.message ?? "That didn't work.");
       router.refresh();
+    } catch {
+      setError("Could not confirm the change. Refresh before trying again.");
     } finally {
       setBusy(false);
     }

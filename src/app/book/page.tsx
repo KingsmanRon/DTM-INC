@@ -28,7 +28,6 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
         <h1 className="text-3xl font-semibold heading-tight mt-1">Book an appointment</h1>
         <p className="text-text-secondary text-sm mt-1 max-w-2xl">
           Choose what you need, then pick a free time. All appointments are in person at the doctor&rsquo;s rooms.
-          You&rsquo;ll get an SMS to confirm.
         </p>
       </section>
 
