@@ -15,7 +15,9 @@ const MAX_EXPORT_DOCUMENTS = 20;
 // HEIC photos can't be decoded server-side yet; offer View instead of PDF.
 function canExportPdf(d: Doc): boolean {
   const m = (d.mime_type ?? "").toLowerCase();
-  return m !== "image/heic" && m !== "image/heif";
+  // Older rows may lack reliable MIME metadata. The export route still sniffs bytes.
+  if (!m || m === "application/octet-stream") return true;
+  return ["application/pdf", "image/jpeg", "image/jpg", "image/png", "image/webp"].includes(m);
 }
 
 // Read the download name from Content-Disposition (RFC 5987 form first).
@@ -191,7 +193,12 @@ function PatientDocuments({ patientId }: { patientId: string }) {
       const res = await fetch(`/api/v1/patients/${patientId}/documents/${docId}`, { credentials: "same-origin", cache: "no-store" });
       if (!res.ok) throw new Error();
       const { url } = await res.json();
-      tab.location.replace(url);
+      const link = tab.document.createElement("a");
+      link.href = url;
+      link.rel = "noreferrer";
+      link.referrerPolicy = "no-referrer";
+      tab.document.body.appendChild(link);
+      link.click();
     } catch { tab.close(); setError("Could not open the document. Please try again."); }
   }
 
@@ -387,7 +394,7 @@ function PatientDocuments({ patientId }: { patientId: string }) {
                              aria-label={`Select ${d.original_filename} for PDF download`}
                              checked={selected.includes(d.id)}
                              disabled={exporting || !canExportPdf(d) || (!selected.includes(d.id) && selected.length >= MAX_EXPORT_DOCUMENTS)}
-                             title={canExportPdf(d) ? undefined : "HEIC photos can't be converted to PDF yet"}
+                             title={canExportPdf(d) ? undefined : "Use View for this file type"}
                              onChange={() => toggleSelected(d.id)} />
                       <DocumentIcon image={d.mime_type?.startsWith("image/") ?? false} />
                       <div className="min-w-0">

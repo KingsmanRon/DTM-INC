@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { formatDate } from "@/lib/booking/slots";
 import { PatientSelection } from "./patient-selection";
 import { fillTemplate, smsLength, TEMPLATE_FIELDS } from "@/lib/notify/sms-text";
 
@@ -76,7 +77,7 @@ export function SmsComposer({
   const selection = audience === "individual" || audience === "selected_patients";
   const fields: readonly string[] = appointment ? TEMPLATE_FIELDS : audience === "selected_numbers" ? [] : ["first_name"];
   const unsupported = Array.from(message.matchAll(/\{([^{}]+)\}/g), match => match[1]!).filter(key => !fields.includes(key));
-  const example = fillTemplate(message, { ...SAMPLE, date: date || defaultDate });
+  const example = fillTemplate(message, { ...SAMPLE, date: formatDate(`${date || defaultDate}T10:00:00Z`) });
   const length = smsLength(example);
   const templateBody = (name: Template, timed: boolean) => name === "Appointment reminder" && !timed
     ? "Dr Mtshali's rooms: Please remember your appointment. Bring your ID and medical aid card."
@@ -102,6 +103,7 @@ export function SmsComposer({
   async function call(dryRun: boolean) {
     if (selection || unsupported.length || busy || (!dryRun && !preview)) return;
     if (!dryRun && !window.confirm(`Submit this campaign for doctor approval? The preview includes ${preview?.recipients} recipients. No messages are sent at this step.`)) return;
+    setPreview(null);
     setBusy(dryRun ? "preview" : "create");
     setError(null);
     setDone(null);
@@ -125,7 +127,7 @@ export function SmsComposer({
         campaign?: { reference: string };
       };
       if (!res.ok) {
-        setError(json.issues?.[0]?.message ?? json.message ?? "Something went wrong. Please try again.");
+        setError(json.issues?.[0]?.message ?? json.message ?? "The request could not be completed. Please try again.");
         return;
       }
       setPreview(json as unknown as Preview);
@@ -155,7 +157,11 @@ export function SmsComposer({
           const next = e.target.value as Audience;
           const fresh = message === templateBody(template, appointment);
           change(setAudience)(next);
-          if (fresh) setMessage(templateBody(template, next === "appointments_on_date" || next === "appointments_in_closure"));
+          if (fresh) {
+            const nextTemplate = next === "appointments_in_closure" ? "Practice closure" : next === "appointments_on_date" ? "Appointment reminder" : "Custom message";
+            setTemplate(nextTemplate);
+            setMessage(templateBody(nextTemplate, next === "appointments_on_date" || next === "appointments_in_closure"));
+          }
         }}>{audiences.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
       </div>
       {selection && <PatientSelection key={audience} multiple={audience === "selected_patients"} />}
@@ -223,13 +229,14 @@ export function SmsComposer({
     </section>
     <aside className="card min-w-0 space-y-4 !p-4 sm:!p-6" aria-label="SMS preview">
       <h2 className="section-title">SMS preview</h2>
-      <p className="text-xs text-text-secondary">Example message · Personalised fields use example details</p>
+      <p className="text-xs text-text-secondary">Personalised fields use example details.</p>
       <p className="rounded-lg border-l-2 border-accent-teal bg-bg-primary p-4 whitespace-pre-wrap break-words">{example || "Your message will appear here."}</p>
       <p className="text-sm text-text-secondary">{length.parts} SMS {length.parts === 1 ? "part" : "parts"} for this example · {length.encoding}</p>
+      {busy === "create" && <p role="status" className="text-sm">Submitting for approval…</p>}
       {preview ? (
         <div className="rounded-lg border border-border-subtle bg-bg-primary p-3 text-sm space-y-2" role="status">
           <p>
-            <strong>{preview.recipients}</strong> of {preview.considered} will receive it · {preview.segments} SMS parts
+            <strong>{preview.recipients}</strong> of {preview.considered} eligible · {preview.segments} SMS parts
             {isDoctor && <> · about <strong>{preview.estimatedCredits}</strong> credits</>}
           </p>
           {excludedEntries.length ? (

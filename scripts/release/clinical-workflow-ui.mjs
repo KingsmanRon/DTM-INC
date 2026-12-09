@@ -10,7 +10,7 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await mkdir(directory, { recursive: true });
   const staff = ctx.staff.page;
   const doctor = ctx.doctor.page;
-  const patient = sql("select id from public.patients where status='active' order by file_number limit 1");
+  const patient = sql("select p.id from public.patients p join public.patient_documents d on d.patient_id=p.id where p.status='active' and d.archived_at is null order by p.file_number limit 1");
   const errors = [];
   for (const page of [staff, doctor]) page.on("pageerror", e => errors.push(e.message));
   async function capture(page, name, heading, width) {
@@ -20,7 +20,7 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
     await page.screenshot({ path: `${directory}/${name}-${width}.png`, fullPage: true });
   }
 
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 768, 390]) {
     for (const page of [staff, doctor]) await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     for (const [role, page] of [["staff", staff], ["doctor", doctor]]) {
       await page.goto("/messages");
@@ -33,7 +33,7 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
     await staff.goto("/appointments");
     await capture(staff, "appointments", "Appointments", width);
     await staff.goto("/book");
-    await capture(staff, "booking", before ? "Online booking is not available" : "Book by phone", width);
+    await capture(staff, "booking", before ? await staff.locator("h1").innerText() : "Book by phone", width);
     await staff.goto(`/patients/${patient}`);
     await staff.getByRole("button", { name: "Documents", exact: true }).click();
     await staff.locator('input[type="file"]:enabled').waitFor();
@@ -63,6 +63,30 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await staff.getByRole("button", { name: "Download selected (1) as PDF" }).waitFor();
   await staff.getByRole("button", { name: "Clear selection" }).click();
   assert.equal(await staff.getByRole("button", { name: /Download selected/ }).count(), 0);
+  const second = "Synthetic supporting document.pdf";
+  const secondPdf = await PDFDocument.create();
+  secondPdf.addPage().drawText("Synthetic supporting document");
+  await staff.locator("#doc-file").setInputFiles({ name: second, mimeType: "application/pdf", buffer: Buffer.from(await secondPdf.save()) });
+  const secondRow = staff.getByRole("listitem").filter({ hasText: second });
+  await secondRow.waitFor();
+  await row.getByRole("checkbox").check();
+  await secondRow.getByRole("checkbox").check();
+  const [combined] = await Promise.all([staff.waitForResponse(r => r.url().endsWith("/documents/export")), staff.getByRole("button", { name: "Download selected (2) as PDF" }).click()]);
+  assert.equal(combined.status(), 200);
+  assert.equal((await PDFDocument.load(await combined.body())).getPageCount(), 2);
+  // Interrupt the local list request once to exercise loading, failure and recovery.
+  const listUrl = `**/api/v1/patients/${patient}/documents`;
+  let release;
+  const paused = new Promise(resolve => { release = resolve; });
+  await staff.route(listUrl, async route => { await paused; await route.abort(); });
+  await staff.getByRole("button", { name: "Demographics", exact: true }).click();
+  await staff.getByRole("button", { name: "Documents", exact: true }).click();
+  await staff.getByText("Loading documents…").waitFor();
+  release();
+  await staff.getByRole("button", { name: "Retry" }).waitFor();
+  await staff.unroute(listUrl);
+  await staff.getByRole("button", { name: "Retry" }).click();
+  await secondRow.waitFor();
   await staff.goto("/messages?section=settings");
   await staff.getByRole("heading", { name: "Compose a message" }).waitFor();
   assert.equal(await staff.getByText("Zoom Connect balance").count(), 0);
@@ -71,6 +95,17 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await staff.getByText("2 SMS parts for this example", { exact: false }).waitFor();
   await staff.locator("#sms-audience").selectOption("individual");
   assert.equal(await staff.getByRole("button", { name: "Check recipients" }).count(), 0);
+  await staff.locator("#sms-patient").fill("NKA");
+  await staff.getByRole("button", { name: /NKA-/ }).first().click();
+  await staff.getByText("1 selected ·", { exact: false }).waitFor();
+  await staff.goto("/messages?section=campaigns");
+  await staff.getByText("No campaigns yet.").waitFor();
+  await staff.goto("/appointments");
+  await staff.getByText("New appointment", { exact: true }).focus();
+  await staff.keyboard.press("Enter");
+  await staff.getByRole("link", { name: "Open referrals" }).waitFor();
+  await doctor.goto("/messages?section=approvals");
+  await doctor.getByText("No campaigns are waiting for approval.").waitFor();
   await doctor.goto("/messages?section=settings");
   await doctor.getByText("Zoom Connect balance").waitFor();
   assert.deepEqual(errors, []);

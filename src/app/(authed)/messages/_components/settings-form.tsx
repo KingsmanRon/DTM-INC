@@ -72,7 +72,7 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
       {!automations ? <>
       <label className="choice">
         <input type="checkbox" checked={v.sms_enabled} onChange={(e) => set("sms_enabled", e.target.checked)} />
-        Send SMS (master switch: when off, messages wait in the queue)
+        Enable SMS sending
       </label>
       <div className="grid sm:grid-cols-2 gap-3">
         {num("daily_credit_limit", "Daily credit limit")}
@@ -89,8 +89,10 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
         </label>
         <label className="choice">
           <input type="checkbox" checked={v.reminders_enabled} onChange={(e) => set("reminders_enabled", e.target.checked)} />
-          Send a reminder
-          <input
+          Send an appointment reminder
+        </label>
+        <label className="label" htmlFor="reminder-hours">Hours before the appointment</label>
+          <input id="reminder-hours"
             type="number"
             min={1}
             max={168}
@@ -99,8 +101,7 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
             value={hours}
             onChange={(e) => set("reminder_offsets_minutes", [Math.max(1, Math.min(168, Number(e.target.value) || 24)) * 60])}
           />
-          hours before
-        </label>
+
       </fieldset>
       <fieldset className="space-y-2">
         <legend className="label">Birthdays</legend>
