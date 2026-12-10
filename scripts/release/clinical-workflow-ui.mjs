@@ -1,7 +1,7 @@
 // Called only by the local acceptance runner after real staff and doctor login.
 // The fixture database, credentials and signed Storage URLs are all local.
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
 
 export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
@@ -54,10 +54,11 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   assert.equal(new URL(signed.url).hostname, "127.0.0.1");
   const original = await ctx.staff.api.get(signed.url);
   assert.deepEqual(await original.body(), bytes);
-  const [exportResponse] = await Promise.all([staff.waitForResponse(r => r.url().endsWith("/documents/export")), row.getByRole("button", { name: "Download PDF" }).click()]);
+  const [singleDownload, exportResponse] = await Promise.all([staff.waitForEvent("download"), staff.waitForResponse(r => r.url().endsWith("/documents/export") && r.request().method() === "POST"), row.getByRole("button", { name: "Download PDF" }).click()]);
   assert.equal(exportResponse.status(), 200);
   assert.match(exportResponse.headers()["cache-control"], /no-store/);
-  assert.equal((await PDFDocument.load(await exportResponse.body())).getPageCount(), 1);
+  assert.match(exportResponse.headers()["content-type"], /application\/pdf/);
+  assert.deepEqual(await readFile(await singleDownload.path()), bytes, "Downloaded PDF must match the uploaded original");
   await row.getByRole("checkbox").focus();
   await staff.keyboard.press("Space");
   await staff.getByRole("button", { name: "Download selected (1) as PDF" }).waitFor();
@@ -71,9 +72,9 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await secondRow.waitFor();
   await row.getByRole("checkbox").check();
   await secondRow.getByRole("checkbox").check();
-  const [combined] = await Promise.all([staff.waitForResponse(r => r.url().endsWith("/documents/export")), staff.getByRole("button", { name: "Download selected (2) as PDF" }).click()]);
+  const [combinedDownload, combined] = await Promise.all([staff.waitForEvent("download"), staff.waitForResponse(r => r.url().endsWith("/documents/export") && r.request().method() === "POST"), staff.getByRole("button", { name: "Download selected (2) as PDF" }).click()]);
   assert.equal(combined.status(), 200);
-  assert.equal((await PDFDocument.load(await combined.body())).getPageCount(), 2);
+  assert.equal((await PDFDocument.load(await readFile(await combinedDownload.path()))).getPageCount(), 2);
   // Interrupt the local list request once to exercise loading, failure and recovery.
   const listUrl = `**/api/v1/patients/${patient}/documents`;
   let release;
