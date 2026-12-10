@@ -81,6 +81,8 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
     editSettings ? db.from("doctor_sms_settings").select("sms_enabled,daily_credit_limit,monthly_credit_limit,max_campaign_credits,low_credit_threshold,reminders_enabled,reminder_offsets_minutes,confirmations_enabled,birthday_enabled,birthday_send_time,birthday_template,medical_aid_daily_cap").maybeSingle<SettingsValues & { medical_aid_daily_cap: number }>() : null,
     section === "compose" && params.medicalAidPatient && /^[a-f0-9-]{36}$/i.test(params.medicalAidPatient) ? db.from("patients").select("id,first_names,surname,file_number").eq("id", params.medicalAidPatient).eq("status","active").is("archived_at",null).maybeSingle() : null,
   ]);
+  // PostgREST code only (PGRST205 = view missing, i.e. migrations not applied).
+  if (availability.error) console.error("[messages] SMS availability could not be read", availability.error.code);
   const available = smsConfig().enabled && availability.data?.sms_enabled === true;
   return <div className="mx-auto max-w-5xl space-y-5">
     <header className="flex flex-wrap items-baseline justify-between gap-2"><h1 className="text-3xl font-semibold heading-tight">Messages</h1>
