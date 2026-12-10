@@ -8,20 +8,20 @@ const DEFAULT_START = "08:00";
 const MAX_DAYS_AHEAD = 90;
 const LOCAL_INPUT = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/;
 
-/** Practice wall-clock time of an instant, as "HH:mm:ss". */
+/** Practice wall-clock time of an instant, as "HH:mm:ss.sss". */
 function localTimeOf(instant: Date): string {
-  return new Date(instant.getTime() + 120 * 60_000).toISOString().slice(11, 19);
+  return new Date(instant.getTime() + 120 * 60_000).toISOString().slice(11, 23);
 }
 
 /** Whether a campaign approved at `now` may start straight away. */
 export function canStartNow(now: Date): boolean {
-  return localTimeOf(now) <= `${CAMPAIGN_LATEST_START}:00`;
+  return localTimeOf(now) <= `${CAMPAIGN_LATEST_START}:00.000`;
 }
 
 /** The suggested later start, as a datetime-local value: 08:00 today if that is still ahead, else 08:00 tomorrow. */
 export function defaultLaterStart(now: Date): string {
   const today = localDateOf(now);
-  const day = localTimeOf(now) < `${DEFAULT_START}:00` ? today : addDays(today, 1);
+  const day = localTimeOf(now) < `${DEFAULT_START}:00.000` ? today : addDays(today, 1);
   return `${day}T${DEFAULT_START}`;
 }
 

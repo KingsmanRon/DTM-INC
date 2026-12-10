@@ -183,7 +183,45 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   const approvePath = `/api/v1/messages/campaigns/${review}/approve`;
   const deny = await staff.request.post(approvePath, { data: approval });
   assert([403,404].includes(deny.status()));
-  assert.equal((await doctor.request.post(approvePath, { data: approval })).status(),200);
+  await doctor.getByRole("combobox", { name: /When to start sending/ }).selectOption("later");
+  const nextDay = scheduledFor.toISOString().slice(0,10);
+  const startTime = doctor.getByLabel(/Start sending .* at/);
+  const approveButton = doctor.getByRole("button", {name:"Approve and schedule"});
+  await startTime.fill(nextDay + "T19:00");
+  await approveButton.click();
+  await doctor.getByRole("alert").filter({hasText:"18:00"}).waitFor();
+  await startTime.fill(nextDay + "T08:00");
+  doctor.once("dialog", dialog => dialog.accept());
+  const [approved] = await Promise.all([
+    doctor.waitForResponse(r => r.url().endsWith(approvePath) && r.request().method() === "POST"),
+    approveButton.click(),
+  ]);
+  assert.equal(approved.status(),200);
+  await doctor.getByText("No campaigns are waiting for approval.").waitFor();
+  assert.equal(sql(`select to_char(scheduled_for at time zone 'UTC','YYYY-MM-DD HH24:MI') from public.sms_campaigns where id='${review}'`), nextDay + " 06:00");
   assert.equal(sql(`select distinct status from public.sms_dispatches where campaign_id='${review}'`), "queued");
+  sql("update public.messaging_settings set reminder_offsets_minutes=array[1440,120] where id=1");
+  await doctor.getByRole("link", {name:"Automated communications"}).click();
+  const hours = doctor.getByLabel("Hours before the appointment");
+  await hours.fill("");
+  assert.equal(await hours.inputValue(),"");
+  const saveSettings = doctor.getByRole("button", {name:"Save settings"});
+  await saveSettings.click();
+  await doctor.getByText("Enter the reminder time as whole hours from 1 to 168.").waitFor();
+  await hours.fill("4");
+  async function saveHours() {
+    const [saved] = await Promise.all([
+      doctor.waitForResponse(r => r.url().endsWith("/messages/settings") && r.request().method() === "PATCH"),
+      saveSettings.click(),
+    ]);
+    assert.equal(saved.status(),200);
+    assert.equal(sql("select reminder_offsets_minutes from public.messaging_settings where id=1"),"{240,120}");
+  }
+  await saveHours();
+  await saveHours();
+  for (const name of ["Campaigns", "Message history", "Campaigns", "Message history"]) {
+    await doctor.getByRole("link",{name,exact:true}).click();
+    await doctor.getByRole("heading",{name,exact:true}).waitFor();
+  }
   assert.deepEqual(errors, []);
 }

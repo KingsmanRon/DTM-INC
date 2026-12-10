@@ -10,6 +10,7 @@ describe("canStartNow", () => {
     expect(canStartNow(at("2026-12-10T16:00:00Z"))).toBe(true); // 18:00:00
   });
   it("refuses a start after 18:00 practice time", () => {
+    expect(canStartNow(at("2026-12-10T16:00:00.001Z"))).toBe(false);
     expect(canStartNow(at("2026-12-10T16:00:01Z"))).toBe(false); // 18:00:01
     expect(canStartNow(at("2026-12-10T19:30:00Z"))).toBe(false); // 21:30
   });

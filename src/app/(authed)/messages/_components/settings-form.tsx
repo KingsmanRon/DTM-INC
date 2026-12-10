@@ -44,7 +44,10 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(automations ? {
-          reminders_enabled: v.reminders_enabled, reminder_offsets_minutes: hours === initialHours ? v.reminder_offsets_minutes : [reminderHours * 60],
+          reminders_enabled: v.reminders_enabled,
+          ...(hours !== initialHours && {
+            reminder_offsets_minutes: [...new Set([reminderHours * 60, ...initial.reminder_offsets_minutes.slice(1)])],
+          }),
           confirmations_enabled: v.confirmations_enabled, birthday_enabled: v.birthday_enabled,
           birthday_send_time: v.birthday_send_time, birthday_template: v.birthday_template,
         } : {
