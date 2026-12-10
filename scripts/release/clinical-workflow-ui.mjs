@@ -93,12 +93,28 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   assert.equal(await staff.getByText("Zoom Connect balance").count(), 0);
   await staff.locator("#sms-template").selectOption("Custom message");
   await staff.locator("#sms-message").fill("A".repeat(161));
-  await staff.getByText("2 SMS parts for this example", { exact: false }).waitFor();
+  await staff.getByText("2 SMS parts for this message", { exact: false }).waitFor();
   await staff.locator("#sms-audience").selectOption("individual");
   assert(await staff.getByRole("button", { name: "Check recipients" }).isDisabled());
-  await staff.locator("#sms-patient").fill("NKA");
-  await staff.getByRole("button", { name: /NKA-/ }).first().click();
-  await staff.getByText("1 selected", { exact: true }).waitFor();
+  const previewPane = staff.getByRole("complementary", { name: "SMS preview" });
+  const greeting = "Dear {first_name}, please contact the rooms.";
+  await staff.locator("#sms-message").fill(greeting);
+  await previewPane.getByText(greeting, { exact: true }).waitFor();
+  // These names and file numbers belong to the local synthetic registry.
+  const previewFiles = sql("select file_number || '|' || first_names from public.patients where status='active' and archived_at is null order by file_number limit 2").split("\n");
+  assert.equal(previewFiles.length, 2);
+  for (const entry of previewFiles) {
+    const [fileNumber, names] = entry.split("|");
+    const first = names.trim().split(/\s+/)[0];
+    const rendered = greeting.replace("{first_name}", first[0].toUpperCase() + first.slice(1).toLowerCase());
+    await staff.locator("#sms-patient").fill(fileNumber);
+    await staff.getByRole("button", { name: new RegExp(fileNumber) }).click();
+    await previewPane.getByText(rendered, { exact: true }).waitFor();
+    assert.equal(await staff.locator("#sms-message").inputValue(), greeting);
+  }
+  await staff.getByRole("button", { name: /^Remove / }).click();
+  await previewPane.getByText(greeting, { exact: true }).waitFor();
+  assert(await staff.getByRole("button", { name: "Check recipients" }).isDisabled());
   await staff.goto("/messages?section=campaigns");
   await staff.getByText("No campaigns yet.").waitFor();
   await staff.goto("/appointments", { waitUntil: "networkidle" });

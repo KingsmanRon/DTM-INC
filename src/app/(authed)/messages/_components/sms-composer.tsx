@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { formatDate } from "@/lib/booking/slots";
 import { MEDICAL_AID_NOTICE } from "@/lib/notify/medical-aid";
 import { PatientSelection, type Patient } from "./patient-selection";
-import { fillTemplate, smsLength, TEMPLATE_FIELDS } from "@/lib/notify/sms-text";
+import { fillTemplate, firstNameOf, smsLength, TEMPLATE_FIELDS } from "@/lib/notify/sms-text";
 
 type Audience = "individual" | "selected_patients" | "appointments_on_date" | "appointments_in_closure" | "active_patients" | "selected_numbers";
 type Closure = { id: string; label: string };
@@ -49,14 +48,6 @@ const EXCLUSION_LABEL: Record<string, string> = {
   too_long: "message too long once filled in",
 };
 
-const SAMPLE = {
-  first_name: "Thandi",
-  date: "Monday, 14 December 2026",
-  time: "09:30",
-  rooms: "Rooms at Nkanyezi Private Hospital",
-  reference: "AP-000123",
-};
-
 export function SmsComposer({
   defaultDate,
   routineAvailable,
@@ -89,8 +80,25 @@ export function SmsComposer({
   const selection = audience === "individual" || audience === "selected_patients";
   const fields: readonly string[] = appointment ? TEMPLATE_FIELDS : audience === "selected_numbers" ? [] : ["first_name"];
   const unsupported = Array.from(message.matchAll(/\{([^{}]+)\}/g), match => match[1]!).filter(key => !fields.includes(key));
-  const example = fillTemplate(message, { ...SAMPLE, date: formatDate(`${date || defaultDate}T10:00:00Z`) });
-  const length = smsLength(example);
+  const firstSelected = selection ? selected[0] : undefined;
+  const checkedRecipient = preview !== null && preview.recipients > 0;
+  const draftText = firstSelected && !unsupported.length
+    ? fillTemplate(message, { first_name: firstNameOf(firstSelected.first_names) })
+    : message;
+  const previewText = checkedRecipient ? preview.sample : draftText;
+  const length = /\{[^{}]+\}/.test(previewText) && !checkedRecipient ? null : smsLength(previewText);
+  let previewHint = "";
+  if (checkedRecipient) {
+    previewHint = `First eligible recipient${preview.sampleTo ? ` · ${preview.sampleTo}` : ""}`;
+  } else if (preview) {
+    previewHint = "No eligible recipients for this draft.";
+  } else if (firstSelected) {
+    previewHint = audience === "individual" ? "Preview for the selected patient." : "Preview for the first selected patient.";
+  } else if (selection) {
+    previewHint = "Select a patient to preview their message.";
+  } else if (!length) {
+    previewHint = "Check recipients to preview the personalised message.";
+  }
   const templateBody = (name: Template, timed: boolean) => name === "Appointment reminder" && !timed
     ? "Dr Mtshali's rooms: Please remember your appointment. Bring your ID and medical aid card."
     : templates[name];
@@ -247,9 +255,9 @@ export function SmsComposer({
     </section>
     <aside className="card min-w-0 space-y-4 !p-4 sm:!p-6" aria-label="SMS preview">
       <h2 className="section-title">SMS preview</h2>
-      <p className="text-xs text-text-secondary">Personalised fields use example details.</p>
-      <p className="rounded-lg border-l-2 border-accent-teal bg-bg-primary p-4 whitespace-pre-wrap break-words">{example || "Your message will appear here."}</p>
-      <p className="text-sm text-text-secondary">{length.parts} SMS {length.parts === 1 ? "part" : "parts"} for this example · {length.encoding}</p>
+      {previewHint && <p className="text-xs text-text-secondary">{previewHint}</p>}
+      <p className="rounded-lg border-l-2 border-accent-teal bg-bg-primary p-4 whitespace-pre-wrap break-words">{previewText || "Your message will appear here."}</p>
+      {length && <p className="text-sm text-text-secondary">{length.parts} SMS {length.parts === 1 ? "part" : "parts"} for this message · {length.encoding}</p>}
       {busy === "create" && <p role="status" className="text-sm">{routine ? "Queueing the notice…" : "Submitting for approval…"}</p>}
       {preview ? (
         <div className="rounded-lg border border-border-subtle bg-bg-primary p-3 text-sm space-y-2" role="status">
@@ -269,8 +277,6 @@ export function SmsComposer({
             <p className="text-state-warning">This is over the per-campaign or daily credit limit: the doctor cannot approve it without raising the limit in Settings. Approval also checks what is left of the chosen day and month.</p>
           ) : null}
           {!preview.smsEnabled ? <p className="text-state-warning">SMS sending is switched off in settings.</p> : null}
-          <p className="text-text-secondary">First message{preview.sampleTo ? ` (to ${preview.sampleTo})` : ""}:</p>
-          <p className="whitespace-pre-wrap">{preview.sample}</p>
         </div>
       ) : null}
     </aside>
