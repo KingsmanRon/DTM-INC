@@ -101,10 +101,19 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await staff.getByText("1 selected", { exact: true }).waitFor();
   await staff.goto("/messages?section=campaigns");
   await staff.getByText("No campaigns yet.").waitFor();
-  await staff.goto("/appointments");
-  await staff.getByText("New appointment", { exact: true }).focus();
-  await staff.keyboard.press("Enter");
-  await staff.getByRole("link", { name: "Open referrals" }).waitFor();
+  await staff.goto("/appointments", { waitUntil: "networkidle" });
+  const disclosure = staff.locator("details").filter({ has: staff.locator("summary", { hasText: "New appointment" }) });
+  const summary = disclosure.locator("summary");
+  assert.equal(await disclosure.getAttribute("open"), null);
+  await summary.press("Enter");
+  const referrals = disclosure.getByRole("link", { name: "Open referrals" });
+  try {
+    await referrals.waitFor({timeout: 5000});
+  } catch (error) {
+    throw new Error("Appointment keyboard disclosure failed: " + JSON.stringify(await disclosure.evaluate(el => ({
+      open: el.open, focus: document.activeElement?.tagName, text: el.textContent, href: el.querySelector("a")?.pathname,
+    }))), {cause: error});
+  }
   await doctor.goto("/messages?section=approvals");
   await doctor.getByText("No campaigns are waiting for approval.").waitFor();
   await doctor.goto("/messages?section=settings");
