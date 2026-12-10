@@ -27,9 +27,15 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
     setV((x) => ({ ...x, [k]: val }));
     setMsg(null);
   };
-  const hours = Math.round((v.reminder_offsets_minutes[0] ?? 1440) / 60);
+  // Kept as typed so the field can be cleared and retyped; checked on save.
+  const initialHours = String(Math.round((initial.reminder_offsets_minutes[0] ?? 1440) / 60));
+  const [hours, setHours] = useState(initialHours);
 
   async function save() {
+    const reminderHours = Number(hours);
+    if (automations && !(Number.isInteger(reminderHours) && reminderHours >= 1 && reminderHours <= 168)) {
+      return setMsg({ ok: false, text: "Enter the reminder time as whole hours from 1 to 168." });
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -38,7 +44,7 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(automations ? {
-          reminders_enabled: v.reminders_enabled, reminder_offsets_minutes: v.reminder_offsets_minutes,
+          reminders_enabled: v.reminders_enabled, reminder_offsets_minutes: hours === initialHours ? v.reminder_offsets_minutes : [reminderHours * 60],
           confirmations_enabled: v.confirmations_enabled, birthday_enabled: v.birthday_enabled,
           birthday_send_time: v.birthday_send_time, birthday_template: v.birthday_template,
         } : {
@@ -98,8 +104,12 @@ export function SettingsForm({ initial, automations }: { initial: SettingsValues
             max={168}
             className="input !w-20 mx-2"
             aria-label="Hours before the appointment"
+            step={1}
             value={hours}
-            onChange={(e) => set("reminder_offsets_minutes", [Math.max(1, Math.min(168, Number(e.target.value) || 24)) * 60])}
+            onChange={(e) => {
+              setHours(e.target.value);
+              setMsg(null);
+            }}
           />
 
       </fieldset>

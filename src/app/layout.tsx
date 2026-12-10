@@ -1,6 +1,7 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import { SwRegister } from "./sw-register";
+import { RouterCommitGuard } from "./router-commit-guard";
 import { Branding } from "@/lib/branding";
 import { IOSInstallBanner } from "@/components/IOSInstallBanner";
 import { AndroidInstallButton } from "@/components/AndroidInstallButton";
@@ -43,6 +44,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         {children}
         <SwRegister />
+        <RouterCommitGuard />
         <IOSInstallBanner />
         <AndroidInstallButton />
       </body>
