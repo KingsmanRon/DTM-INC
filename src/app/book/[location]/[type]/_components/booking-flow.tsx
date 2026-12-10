@@ -232,8 +232,8 @@ export function BookingFlow({ location, type, today }: Props) {
           <div>
             <h2 className="text-2xl font-semibold heading-tight">Your appointment is booked</h2>
             <p className="text-sm text-text-secondary">
-              {booked.smsQueued ? "We are sending the details to your cellphone." : "Please save these details."}
-              {booked.emailSent ? " A copy is in your email." : ""}
+              {booked.smsQueued ? "Your confirmation SMS is queued. Please save these details." : "Please save these details."}
+              {booked.emailSent ? " A confirmation email was sent." : ""}
             </p>
           </div>
         </div>
@@ -293,7 +293,7 @@ export function BookingFlow({ location, type, today }: Props) {
           <label className="label" htmlFor="bk-phone">Cellphone number *</label>
           <input id="bk-phone" className="input" type="tel" inputMode="tel" autoComplete="tel" required
             placeholder="082 123 4567" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <p className="text-xs text-text-secondary mt-1">We SMS your confirmation to this number.</p>
+          <p className="text-xs text-text-secondary mt-1">Use a number where the rooms can reach you.</p>
         </div>
         <div>
           <label className="label" htmlFor="bk-email">Email (optional)</label>

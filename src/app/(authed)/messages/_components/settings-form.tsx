@@ -18,7 +18,7 @@ export type SettingsValues = {
 };
 
 // Doctor only. Every automation starts switched off.
-export function SettingsForm({ initial }: { initial: SettingsValues }) {
+export function SettingsForm({ initial, automations }: { initial: SettingsValues; automations: boolean }) {
   const router = useRouter();
   const [v, setV] = useState<SettingsValues>({ ...initial, birthday_send_time: initial.birthday_send_time.slice(0, 5) });
   const [busy, setBusy] = useState(false);
@@ -37,8 +37,12 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...v,
+        body: JSON.stringify(automations ? {
+          reminders_enabled: v.reminders_enabled, reminder_offsets_minutes: v.reminder_offsets_minutes,
+          confirmations_enabled: v.confirmations_enabled, birthday_enabled: v.birthday_enabled,
+          birthday_send_time: v.birthday_send_time, birthday_template: v.birthday_template,
+        } : {
+          sms_enabled: v.sms_enabled,
           daily_credit_limit: Number(v.daily_credit_limit),
           monthly_credit_limit: Number(v.monthly_credit_limit),
           max_campaign_credits: Number(v.max_campaign_credits),
@@ -49,6 +53,8 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
       if (!res.ok) return setMsg({ ok: false, text: json.issues?.[0]?.message ?? json.message ?? "Could not save." });
       setMsg({ ok: true, text: "Saved." });
       router.refresh();
+    } catch {
+      setMsg({ ok: false, text: "Could not confirm the change. Refresh and check your settings." });
     } finally {
       setBusy(false);
     }
@@ -62,11 +68,11 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
   );
 
   return (
-    <section className="card space-y-5 max-w-3xl !rounded-2xl" aria-labelledby="settings-title">
-      <h2 id="settings-title" className="section-title">SMS settings</h2>
+    <section className="card space-y-5 max-w-3xl !rounded-2xl" aria-label={automations ? "Automated communication preferences" : "Sending and spending limits"}>
+      {!automations ? <>
       <label className="choice">
         <input type="checkbox" checked={v.sms_enabled} onChange={(e) => set("sms_enabled", e.target.checked)} />
-        Send SMS (master switch: when off, messages wait in the queue)
+        Enable SMS sending
       </label>
       <div className="grid sm:grid-cols-2 gap-3">
         {num("daily_credit_limit", "Daily credit limit")}
@@ -74,6 +80,7 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
         {num("max_campaign_credits", "Most credits one campaign may use")}
         {num("low_credit_threshold", "Warn when the balance is below")}
       </div>
+      </> : <>
       <fieldset className="space-y-2">
         <legend className="label">Appointments</legend>
         <label className="choice">
@@ -82,8 +89,10 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
         </label>
         <label className="choice">
           <input type="checkbox" checked={v.reminders_enabled} onChange={(e) => set("reminders_enabled", e.target.checked)} />
-          Send a reminder
-          <input
+          Send an appointment reminder
+        </label>
+        <label className="label" htmlFor="reminder-hours">Hours before the appointment</label>
+          <input id="reminder-hours"
             type="number"
             min={1}
             max={168}
@@ -92,8 +101,7 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
             value={hours}
             onChange={(e) => set("reminder_offsets_minutes", [Math.max(1, Math.min(168, Number(e.target.value) || 24)) * 60])}
           />
-          hours before
-        </label>
+
       </fieldset>
       <fieldset className="space-y-2">
         <legend className="label">Birthdays</legend>
@@ -112,6 +120,7 @@ export function SettingsForm({ initial }: { initial: SettingsValues }) {
         <textarea id="set-bday-text" className="input" rows={3} maxLength={459} value={v.birthday_template}
           onChange={(e) => set("birthday_template", e.target.value)} />
       </fieldset>
+      </>}
       <div className="flex items-center gap-3">
         <button type="button" className="btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save settings"}</button>
         {msg ? <span role="status" className={`text-sm ${msg.ok ? "text-state-success" : "text-state-danger"}`}>{msg.text}</span> : null}

@@ -1,0 +1,113 @@
+// Called only by the local acceptance runner after real staff and doctor login.
+// The fixture database, credentials and signed Storage URLs are all local.
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { PDFDocument } from "pdf-lib";
+
+export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
+  const before = revision === "before";
+  const directory = `${evidence}/${revision}`;
+  await mkdir(directory, { recursive: true });
+  const staff = ctx.staff.page;
+  const doctor = ctx.doctor.page;
+  const patient = sql("select p.id from public.patients p join public.patient_documents d on d.patient_id=p.id where p.status='active' and d.archived_at is null order by p.file_number limit 1");
+  const errors = [];
+  for (const page of [staff, doctor]) page.on("pageerror", e => errors.push(e.message));
+  async function capture(page, name, heading, width) {
+    await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    if (!before) assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
+    await page.screenshot({ path: `${directory}/${name}-${width}.png`, fullPage: true });
+  }
+
+  for (const width of [1440, 768, 390]) {
+    for (const page of [staff, doctor]) await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const [role, page] of [["staff", staff], ["doctor", doctor]]) {
+      await page.goto("/messages");
+      await capture(page, "messages-" + role, "Messages", width);
+      if (!before) {
+        assert.equal(await page.getByRole("link", { name: "Campaign approvals" }).count(), role === "doctor" ? 1 : 0);
+        assert.equal(await page.locator("#sms-audience option[value=selected_numbers]").count(), role === "doctor" ? 1 : 0);
+      }
+    }
+    await staff.goto("/appointments");
+    await capture(staff, "appointments", "Appointments", width);
+    await staff.goto("/book");
+    await capture(staff, "booking", before ? await staff.locator("h1").innerText() : "Book by phone", width);
+    await staff.goto(`/patients/${patient}`);
+    await staff.getByRole("button", { name: "Documents", exact: true }).click();
+    await staff.locator('input[type="file"]:enabled').waitFor();
+    await capture(staff, "documents", "Documents on file", width);
+  }
+  if (before) return;
+  const doc = await PDFDocument.create();
+  doc.addPage().drawText("Synthetic medical aid test");
+  const bytes = Buffer.from(await doc.save());
+  const filename = "Synthetic medical aid submission.pdf";
+  await staff.locator("#doc-category").selectOption("medical_aid_card");
+  await staff.locator("#doc-file").setInputFiles({ name: filename, mimeType: "application/pdf", buffer: bytes });
+  const row = staff.getByRole("listitem").filter({ hasText: filename });
+  await row.waitFor();
+  const [view] = await Promise.all([staff.waitForResponse(r => r.url().includes("/documents/") && r.request().method() === "GET"), row.getByRole("button", { name: "View", exact: true }).click()]);
+  assert.equal(view.status(), 200);
+  const signed = await view.json();
+  assert.equal(new URL(signed.url).hostname, "127.0.0.1");
+  const original = await ctx.staff.api.get(signed.url);
+  assert.deepEqual(await original.body(), bytes);
+  const [singleDownload, exportResponse] = await Promise.all([staff.waitForEvent("download"), staff.waitForResponse(r => r.url().endsWith("/documents/export") && r.request().method() === "POST"), row.getByRole("button", { name: "Download PDF" }).click()]);
+  assert.equal(exportResponse.status(), 200);
+  assert.match(exportResponse.headers()["cache-control"], /no-store/);
+  assert.match(exportResponse.headers()["content-type"], /application\/pdf/);
+  assert.deepEqual(await readFile(await singleDownload.path()), bytes, "Downloaded PDF must match the uploaded original");
+  await row.getByRole("checkbox").focus();
+  await staff.keyboard.press("Space");
+  await staff.getByRole("button", { name: "Download selected (1) as PDF" }).waitFor();
+  await staff.getByRole("button", { name: "Clear selection" }).click();
+  assert.equal(await staff.getByRole("button", { name: /Download selected/ }).count(), 0);
+  const second = "Synthetic supporting document.pdf";
+  const secondPdf = await PDFDocument.create();
+  secondPdf.addPage().drawText("Synthetic supporting document");
+  await staff.locator("#doc-file").setInputFiles({ name: second, mimeType: "application/pdf", buffer: Buffer.from(await secondPdf.save()) });
+  const secondRow = staff.getByRole("listitem").filter({ hasText: second });
+  await secondRow.waitFor();
+  await row.getByRole("checkbox").check();
+  await secondRow.getByRole("checkbox").check();
+  const [combinedDownload, combined] = await Promise.all([staff.waitForEvent("download"), staff.waitForResponse(r => r.url().endsWith("/documents/export") && r.request().method() === "POST"), staff.getByRole("button", { name: "Download selected (2) as PDF" }).click()]);
+  assert.equal(combined.status(), 200);
+  assert.equal((await PDFDocument.load(await readFile(await combinedDownload.path()))).getPageCount(), 2);
+  // Interrupt the local list request once to exercise loading, failure and recovery.
+  const listUrl = `**/api/v1/patients/${patient}/documents`;
+  let release;
+  const paused = new Promise(resolve => { release = resolve; });
+  await staff.route(listUrl, async route => { await paused; await route.abort(); });
+  await staff.getByRole("button", { name: "Demographics", exact: true }).click();
+  await staff.getByRole("button", { name: "Documents", exact: true }).click();
+  await staff.getByText("Loading documents…").waitFor();
+  release();
+  await staff.getByRole("button", { name: "Retry" }).waitFor();
+  await staff.unroute(listUrl);
+  await staff.getByRole("button", { name: "Retry" }).click();
+  await secondRow.waitFor();
+  await staff.goto("/messages?section=settings");
+  await staff.getByRole("heading", { name: "Compose a message" }).waitFor();
+  assert.equal(await staff.getByText("Zoom Connect balance").count(), 0);
+  await staff.locator("#sms-template").selectOption("Custom message");
+  await staff.locator("#sms-message").fill("A".repeat(161));
+  await staff.getByText("2 SMS parts for this example", { exact: false }).waitFor();
+  await staff.locator("#sms-audience").selectOption("individual");
+  assert.equal(await staff.getByRole("button", { name: "Check recipients" }).count(), 0);
+  await staff.locator("#sms-patient").fill("NKA");
+  await staff.getByRole("button", { name: /NKA-/ }).first().click();
+  await staff.getByText("1 selected ·", { exact: false }).waitFor();
+  await staff.goto("/messages?section=campaigns");
+  await staff.getByText("No campaigns yet.").waitFor();
+  await staff.goto("/appointments");
+  await staff.getByText("New appointment", { exact: true }).focus();
+  await staff.keyboard.press("Enter");
+  await staff.getByRole("link", { name: "Open referrals" }).waitFor();
+  await doctor.goto("/messages?section=approvals");
+  await doctor.getByText("No campaigns are waiting for approval.").waitFor();
+  await doctor.goto("/messages?section=settings");
+  await doctor.getByText("Zoom Connect balance").waitFor();
+  assert.deepEqual(errors, []);
+}

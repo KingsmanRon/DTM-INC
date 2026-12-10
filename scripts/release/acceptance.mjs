@@ -194,6 +194,14 @@ try {
     return `still on challenge; API with AAL1 session -> ${r.status()}`;
   });
 
+  if (process.env.CLINICAL_UI_REVISION) {
+    await step("clinical UI", "responsive screens, role boundaries and document workflow", async () => {
+      if (env.NEXT_PUBLIC_SUPABASE_URL !== SUPA || new URL(APP).hostname !== "localhost") throw new Error("Local synthetic stack required");
+      const { checkClinicalUi } = await import("./clinical-workflow-ui.mjs");
+      await checkClinicalUi({ ctx, sql, evidence: EV, revision: process.env.CLINICAL_UI_REVISION });
+    });
+  }
+
   for (const [role, path] of [["doctor", "/dashboard"], ["doctor", "/patients/new"], ["doctor", "/referrals"], ["doctor", "/referrals/invitations"], ["doctor", "/messages"],
     ["doctor", "/appointments"], ["doctor", "/billing"], ["staff", "/referrals"], ["admin", "/admin/users"], ["admin", "/admin/audit"], ["admin", "/admin/settings"]]) {
     await step("pages", `${role} opens ${path}`, async () => {
