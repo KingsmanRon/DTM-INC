@@ -60,7 +60,12 @@ jobs:
           for revision in before after; do
             if [[ "$revision" == before ]]; then app="$RUNNER_TEMP/baseline"; else app="$GITHUB_WORKSPACE"; fi
             (cd "$app" && npm run build)
-            (cd "$app" && exec node node_modules/next/dist/bin/next start -H 127.0.0.1) > "$RUNNER_TEMP/app.log" 2>&1 &
+            fixture=()
+            if [[ "$revision" == after ]]; then
+              fixture=(env NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 ZOOMCONNECT_EMAIL=synthetic@example.invalid ZOOMCONNECT_TOKEN=synthetic-only)
+              fixture+=(NODE_OPTIONS="--require=$GITHUB_WORKSPACE/scripts/release/synthetic-sms.cjs")
+            fi
+            (cd "$app" && exec "${fixture[@]}" node node_modules/next/dist/bin/next start -H 127.0.0.1) > "$RUNNER_TEMP/app.log" 2>&1 &
             server=$!
             trap 'kill "$server" 2>/dev/null || true' EXIT
             for n in {1..45}; do if curl -fsS http://localhost:3000/book >/dev/null; then break; fi; sleep 1; done

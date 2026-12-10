@@ -29,6 +29,8 @@ describe("buildRecipients", () => {
     expect(r.eligible.map((e) => e.e164)).toEqual(["+27825550001", "+26771123456"]);
     expect(r.excluded).toEqual({
       invalid: 2,
+      unavailable: 0,
+      no_guardian: 0,
       not_mobile: 1,
       unsupported_country: 1,
       no_sms_rate: 1,

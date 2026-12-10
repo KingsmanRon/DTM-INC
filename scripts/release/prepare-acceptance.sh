@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io
 P=(docker exec -i supabase_db_dtm-inc psql -U postgres -X -q -v ON_ERROR_STOP=1 -At)
-HOLD=$(mktemp -d); PENDING="20261207090000 20261207090100 20261208090000 20261208090100 20261208090200 20261208090300"
+HOLD=$(mktemp -d); PENDING="20261207090000 20261207090100 20261208090000 20261208090100 20261208090200 20261208090300 20261210090000"
 for v in $PENDING; do mv supabase/migrations/${v}_*.sql "$HOLD/"; done
 trap 'mv "$HOLD"/*.sql supabase/migrations/ 2>/dev/null || true' EXIT
 npx -y supabase@3.5.0 db reset --local >/dev/null 2>&1

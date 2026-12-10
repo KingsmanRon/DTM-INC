@@ -1,7 +1,6 @@
 // GET /api/v1/messages/status — spend against limits, and the live Zoom
 // Connect balance with a low-credit warning. Doctor + staff.
 import { requireRole } from "@/lib/auth/session";
-import { getSupabaseServer } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { handleRouteError, jsonOk } from "@/lib/api/http";
 import { getSmsProvider } from "@/lib/notify/runner";
@@ -12,8 +11,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    await requireRole(["doctor", "staff"]);
-    const supabase = await getSupabaseServer();
+    const session = await requireRole(["doctor", "staff"]);
+    const supabase = getSupabaseAdmin();
+    if (session.role === "staff") {
+      const settings = await loadSettings(getSupabaseAdmin());
+      return jsonOk({ available: settings.sms_enabled && getSmsProvider().configured });
+    }
     const [{ data: spend }, settings] = await Promise.all([
       supabase.rpc("sms_spend_status").maybeSingle(),
       loadSettings(getSupabaseAdmin()),

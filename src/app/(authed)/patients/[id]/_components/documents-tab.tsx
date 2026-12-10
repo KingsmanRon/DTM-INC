@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabaseBrowser } from "@/lib/supabase/client";
 import { DOCUMENT_CATEGORIES, type DocumentCategory, MAX_DOCUMENT_BYTES, SOFT_DOCUMENT_WARNING_BYTES } from "@/lib/documents/constants";
@@ -329,6 +331,7 @@ function PatientDocuments({ patientId }: { patientId: string }) {
       <section className="card !p-4 sm:!p-5" aria-labelledby="file-heading">
         <div className="mb-3 flex flex-wrap gap-2 items-center justify-between">
           <h3 className="section-title" id="file-heading">Documents on file</h3>
+          <Link prefetch={false} className="btn-secondary" href={`/messages?medicalAidPatient=${patientId}`}>Prepare medical aid SMS</Link>
           {eligible.length > 0 && <div className="flex flex-wrap items-center gap-2 text-sm">
             <button type="button" className="btn-secondary" disabled={exporting}
               onClick={() => setSelected(eligible.slice(0, MAX_EXPORT_DOCUMENTS).map(d => d.id))}>{eligible.length > MAX_EXPORT_DOCUMENTS ? "Select first 20" : "Select all"}</button>

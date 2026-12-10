@@ -81,13 +81,15 @@ const uuid = z.string().uuid();
 // Campaign = resolve -> preview -> create (draft snapshot) -> doctor approves.
 export const CampaignPayload = z
   .object({
-    audience: z.enum(["appointments_on_date", "appointments_in_closure", "active_patients", "selected_numbers"]),
+    audience: z.enum(["appointments_on_date", "appointments_in_closure", "active_patients", "selected_numbers", "registered_patients"]),
+    patientIds: z.array(uuid).min(1).max(50).refine(ids => new Set(ids).size === ids.length, "Choose each patient once.").optional(),
     date: localDate.optional(),
     closureId: uuid.optional(),
     numbers: z.string().max(4_000).optional(),
     message: z.string().trim().min(1, "Write a message.").max(918, "Keep the message under 918 characters (6 SMS parts)."),
     dryRun: z.boolean(),
   })
+  .refine(v => (v.audience === "registered_patients") === !!v.patientIds, { message: "Choose between one and 50 patients.", path: ["patientIds"] })
   .refine((v) => v.audience !== "appointments_on_date" || !!v.date, { message: "Choose a date.", path: ["date"] })
   .refine((v) => v.audience !== "appointments_in_closure" || !!v.closureId, { message: "Choose a closure.", path: ["closureId"] })
   .refine((v) => v.audience !== "selected_numbers" || !!v.numbers?.trim(), {

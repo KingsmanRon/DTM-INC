@@ -26,6 +26,8 @@ import { addDays, formatDate, formatTime, localInstant } from "@/lib/booking/slo
 export const MAX_PASTED_NUMBERS = 50;
 
 export const EXCLUSION_REASONS = [
+  "unavailable",
+  "no_guardian",
   "invalid",
   "not_mobile",
   "unsupported_country",
@@ -38,6 +40,7 @@ export const EXCLUSION_REASONS = [
 export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
 
 export type CandidateRow = {
+  exclusion?: "unavailable" | "no_guardian";
   phone: string | null;
   patientId: string | null;
   values: Partial<Record<TemplateField, string>>;
@@ -65,6 +68,7 @@ export function buildRecipients(
   let segmentTotal = 0;
   let estimatedCredits = 0;
   for (const row of rows) {
+    if (row.exclusion) { excluded[row.exclusion]++; continue; }
     const parsed = parseMobile(row.phone);
     if (!parsed.ok) {
       excluded[parsed.problem === "empty" ? "invalid" : parsed.problem]++;
@@ -103,6 +107,7 @@ export function buildRecipients(
 }
 
 export type Audience =
+  | { audience: "registered_patients"; patientIds: string[] }
   | { audience: "active_patients" }
   | { audience: "appointments_on_date"; date: string }
   | { audience: "appointments_in_closure"; closureId: string }
@@ -175,6 +180,16 @@ export async function loadAudience(
   admin: SupabaseClient,
   input: Audience
 ): Promise<{ rows: CandidateRow[]; params: Record<string, string> }> {
+  if (input.audience === "registered_patients") {
+    const { data, error } = await admin.rpc("registered_sms_contacts", { p_ids: input.patientIds });
+    if (error || data?.length !== input.patientIds.length) throw new Error("registered_contacts_unavailable");
+    type Contact = { patient_id: string; first_names: string | null; phone: string | null; allowed: boolean; exclusion: "unavailable" | "no_guardian" | null };
+    const rows = (data as Contact[]).map(p => ({
+      phone: p.phone, patientId: p.patient_id, allowed: p.allowed, exclusion: p.exclusion ?? undefined,
+      values: { first_name: firstNameOf(p.first_names ?? "") },
+    }));
+    return { rows, params: {} };
+  }
   if (input.audience === "active_patients") {
     const rows: CandidateRow[] = [];
     let after: string | null = null;
