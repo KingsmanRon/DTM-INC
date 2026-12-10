@@ -48,5 +48,15 @@ update public.patients set is_minor=true where id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaa
 select is((select exclusion from public.registered_sms_contacts(array['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']::uuid[])),'no_guardian','child without verified contact excluded');
 select is((select count(*) from public.claim_sms_dispatches(10,60)),0::bigint,'changed guardian eligibility blocks claim');
 select is((select status from public.sms_dispatches where purpose='medical_aid_submission'),'suppressed','suppression recorded');
+
+select ok(exists(select 1 from public.audit_log_outbox
+ where payload_json->>'action'='medical_aid_notice_queued' and payload_json->>'actorUserId'='22222222-2222-2222-2222-222222222222'
+ and payload_json->'metadata'->>'submission_confirmed'='true'), 'durable audit links attestation to sender');
+update public.messaging_settings set daily_credit_limit=0 where id=1;
+select throws_ok($$select public.queue_medical_aid_notice('22222222-2222-2222-2222-222222222222','cccccccc-cccc-cccc-cccc-cccccccccccc',
+ '+27820000002','ZA',gen_random_uuid(),100)$$,'PT429',null,'a standing approval does not override the daily credit limit');
+update public.messaging_settings set daily_credit_limit=300,medical_aid_daily_cap=1 where id=1;
+select throws_ok($$select public.queue_medical_aid_notice('22222222-2222-2222-2222-222222222222','cccccccc-cccc-cccc-cccc-cccccccccccc',
+ '+27820000002','ZA',gen_random_uuid(),100)$$,'PT429',null,'practice daily notice cap is enforced across patients');
 select * from finish();
 rollback;

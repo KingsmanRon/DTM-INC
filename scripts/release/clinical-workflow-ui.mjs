@@ -145,5 +145,16 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   assert.equal(sql("select status from public.sms_campaigns where audience='registered_patients'"), "draft");
   await doctor.goto("/messages?section=approvals");
   await doctor.getByText("Please contact the practice.").waitFor();
+  const review = sql("select id from public.sms_campaigns where audience='registered_patients'");
+  const snapshot = sql(`select snapshot_sha256 from public.sms_campaigns where id='${review}'`);
+  // Approve a future day to keep this proof independent of the local 18:00 cutoff.
+  const scheduledFor = new Date(Date.now() + 86400000);
+  scheduledFor.setUTCHours(8,0,0,0);
+  const approval = { snapshotSha256: snapshot, recipientCount: 1, segmentTotal: 1, estimatedCredits: 1, scheduledFor: scheduledFor.toISOString() };
+  const approvePath = `/api/v1/messages/campaigns/${review}/approve`;
+  const deny = await staff.request.post(approvePath, { data: approval });
+  assert([403,404].includes(deny.status()));
+  assert.equal((await doctor.request.post(approvePath, { data: approval })).status(),200);
+  assert.equal(sql(`select status from public.sms_dispatches where campaign_id='${review}'`), "queued");
   assert.deepEqual(errors, []);
 }
