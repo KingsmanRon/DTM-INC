@@ -1,10 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AuthError, requireRole } from "@/lib/auth/session";
-import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import { smsConfig } from "@/lib/notify/config";
-import { maskPhone } from "@/lib/notify/phone";
 import { addDays, localDateOf } from "@/lib/booking/slots";
 import { MedicalAidAuthority } from "./_components/medical-aid-authority";
 import { SmsComposer } from "./_components/sms-composer";
@@ -27,7 +25,7 @@ const rows = "divide-y divide-border-subtle rounded-lg border border-border-subt
 async function CampaignList({ isDoctor, approvals }: { isDoctor: boolean; approvals: boolean }) {
   const db = await getSupabaseServer();
   const columns = "id,reference,audience,message_template,status,recipient_count,segment_total,created_at";
-  let query = (isDoctor ? getSupabaseAdmin() : db).from("sms_campaigns").select(isDoctor ? columns + ",snapshot_sha256,estimated_credits" : columns);
+  let query = db.from(isDoctor ? "doctor_sms_campaigns" : "sms_campaigns").select(isDoctor ? columns + ",snapshot_sha256,estimated_credits" : columns);
   if (approvals) query = query.eq("status", "draft");
   const { data, error } = await query.order("created_at", { ascending: approvals }).limit(25)
     .returns<{ id: string; reference: string; audience: string; message_template: string; status: string; recipient_count: number; segment_total: number; created_at: string; estimated_credits?: number; snapshot_sha256?: string }[]>();
@@ -44,12 +42,12 @@ async function CampaignList({ isDoctor, approvals }: { isDoctor: boolean; approv
 
 async function History({ review }: { review: boolean }) {
   const db = await getSupabaseServer();
-  let query = db.from("sms_dispatches").select("id,purpose,status,recipient_e164,updated_at");
+  let query = db.from("clinical_sms_history").select("id,purpose,status,phone_ending,updated_at");
   query = review ? query.eq("status", "needs_review") : query.neq("status", "draft");
   const { data, error } = await query.order("updated_at", { ascending: review }).limit(50);
   return <>{error ? <p role="alert">Message history could not be loaded.</p> : data?.length ? <ul className={rows}>{data.map(d =>
     <li key={d.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-      <div><strong>{purposeLabels[d.purpose] ?? "Message"}</strong> · {maskPhone(d.recipient_e164)}
+      <div><strong>{purposeLabels[d.purpose] ?? "Message"}</strong> · •••{d.phone_ending}
         <p className="text-text-secondary">{dateTime.format(new Date(d.updated_at))} · {statusLabels[d.status] ?? "Status unavailable"}</p></div>
       {review && <ReviewActions id={d.id} />}
     </li>)}</ul> : <p className={empty}>{review ? "No deliveries need a decision." : "No message delivery updates yet."}</p>}</>;
@@ -78,9 +76,9 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
   const today = localDateOf(new Date());
   const editSettings = doctor && (section === "settings" || section === "automations");
   const [availability, closures, settings, patient] = await Promise.all([
-    db.from("messaging_settings").select("sms_enabled,medical_aid_daily_cap").eq("id", 1).maybeSingle(),
+    db.from("clinical_sms_availability").select("sms_enabled,medical_aid_available").maybeSingle(),
     section === "compose" ? db.from("practice_closures").select("id,starts_on,ends_on,reason").gte("ends_on", today).order("starts_on").limit(20) : null,
-    editSettings ? getSupabaseAdmin().from("messaging_settings").select("sms_enabled,daily_credit_limit,monthly_credit_limit,max_campaign_credits,low_credit_threshold,reminders_enabled,reminder_offsets_minutes,confirmations_enabled,birthday_enabled,birthday_send_time,birthday_template").eq("id", 1).maybeSingle<SettingsValues>() : null,
+    editSettings ? db.from("doctor_sms_settings").select("sms_enabled,daily_credit_limit,monthly_credit_limit,max_campaign_credits,low_credit_threshold,reminders_enabled,reminder_offsets_minutes,confirmations_enabled,birthday_enabled,birthday_send_time,birthday_template,medical_aid_daily_cap").maybeSingle<SettingsValues & { medical_aid_daily_cap: number }>() : null,
     section === "compose" && params.medicalAidPatient && /^[a-f0-9-]{36}$/i.test(params.medicalAidPatient) ? db.from("patients").select("id,first_names,surname,file_number").eq("id", params.medicalAidPatient).eq("status","active").is("archived_at",null).maybeSingle() : null,
   ]);
   const available = smsConfig().enabled && availability.data?.sms_enabled === true;
@@ -93,12 +91,12 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
     {section === "compose" ? <>
       {closures?.error && <p role="alert">Practice closures could not be loaded.</p>}
       {params.medicalAidPatient && !patient?.data && <p role="alert">That patient file could not be opened. Search for the patient below.</p>}
-      <SmsComposer key={patient?.data?.id ?? "compose"} initialPatient={patient?.data ?? null} routineAvailable={available && Number(availability.data?.medical_aid_daily_cap) > 0} defaultDate={addDays(today, 1)} isDoctor={doctor} closures={(closures?.data ?? []).map(c => ({ id: c.id, label: [c.starts_on, c.ends_on !== c.starts_on && c.ends_on].filter(Boolean).join(" to ") + " · " + c.reason }))} />
+      <SmsComposer key={patient?.data?.id ?? "compose"} initialPatient={patient?.data ?? null} routineAvailable={available && availability.data?.medical_aid_available === true} defaultDate={addDays(today, 1)} isDoctor={doctor} closures={(closures?.data ?? []).map(c => ({ id: c.id, label: [c.starts_on, c.ends_on !== c.starts_on && c.ends_on].filter(Boolean).join(" to ") + " · " + c.reason }))} />
     </> : <section className="space-y-4"><h2 className="section-title">{sections[section]}</h2>
       {section === "history" && <><History review={false} /><EarlierBroadcasts /></>}
       {(section === "campaigns" || section === "approvals") && <CampaignList isDoctor={doctor} approvals={section === "approvals"} />}
       {section === "approvals" && <><h3 className="section-title">Delivery review</h3><p className="text-sm text-text-secondary">Check the provider delivery record before retrying a message. A retry may reach the patient twice.</p><History review /></>}
-      {section === "settings" && <><StatusPanel /><MedicalAidAuthority initial={Number(availability.data?.medical_aid_daily_cap ?? 0)} /></>}
+      {section === "settings" && <><StatusPanel />{settings?.data && <MedicalAidAuthority initial={settings.data.medical_aid_daily_cap} />}</>}
       {editSettings && (settings?.data ? <SettingsForm key={section} initial={settings.data} automations={section === "automations"} /> : <p role="alert">Settings could not be loaded.</p>)}
     </section>}
   </div>;

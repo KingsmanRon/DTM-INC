@@ -89,6 +89,9 @@ export const CampaignPayload = z
     message: z.string().trim().min(1, "Write a message.").max(918, "Keep the message under 918 characters (6 SMS parts)."),
     dryRun: z.boolean(),
   })
+  .refine(v => v.audience !== "registered_patients" || !/\{(?!first_name\})[^{}]+\}/.test(v.message), {
+    message: "Only {first_name} is available for registered patients.", path: ["message"],
+  })
   .refine(v => (v.audience === "registered_patients") === !!v.patientIds, { message: "Choose between one and 50 patients.", path: ["patientIds"] })
   .refine((v) => v.audience !== "appointments_on_date" || !!v.date, { message: "Choose a date.", path: ["date"] })
   .refine((v) => v.audience !== "appointments_in_closure" || !!v.closureId, { message: "Choose a closure.", path: ["closureId"] })

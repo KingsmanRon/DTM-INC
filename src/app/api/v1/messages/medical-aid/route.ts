@@ -23,9 +23,9 @@ export async function POST(req: NextRequest) {
     const admin = getSupabaseAdmin();
     const user = await getSupabaseServer();
     const { resolution: r, settings } = await resolveCampaign(user, admin, { audience: "registered_patients", patientIds: [input.patientId], message: MEDICAL_AID_NOTICE });
-    const { data: policy, error } = await user.from("messaging_settings").select("medical_aid_daily_cap").eq("id",1).single();
+    const { data: policy, error } = await user.from("clinical_sms_availability").select("medical_aid_available").single();
     const provider = getSmsProvider();
-    if (error || !policy?.medical_aid_daily_cap || !settings.sms_enabled || !provider.configured)
+    if (error || !policy?.medical_aid_available || !settings.sms_enabled || !provider.configured)
       return jsonError(409, "unavailable", "Routine notices are unavailable. Check messaging availability and the doctor's standing approval.");
     const contact = r.eligible[0];
     const previewToken = contact ? createHmac("sha256",getServerEnv().SUPABASE_SERVICE_ROLE_KEY)

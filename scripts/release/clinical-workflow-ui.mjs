@@ -10,7 +10,7 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await mkdir(directory, { recursive: true });
   const staff = ctx.staff.page;
   const doctor = ctx.doctor.page;
-  const patient = sql("select p.id from public.patients p join public.patient_documents d on d.patient_id=p.id where p.status='active' and d.archived_at is null order by p.file_number limit 1");
+  const patient = sql("select p.id from public.patients p join public.patient_documents d on d.patient_id=p.id where p.status='active' and not public.patient_is_minor(p.is_minor,p.date_of_birth,current_date) and d.archived_at is null order by p.file_number limit 1");
   const errors = [];
   for (const page of [staff, doctor]) page.on("pageerror", e => errors.push(e.message));
   async function capture(page, name, heading, width) {
@@ -111,7 +111,7 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await doctor.getByText("Zoom Connect balance").waitFor();
   // Only the isolated fixture server has the synthetic provider.
   sql("update public.messaging_settings set sms_enabled=true where id=1");
-  sql(`update public.patients set is_minor=false, date_of_birth='1980-01-01', date_of_birth_source='verified', phone='0821234567' where id='${patient}'`);
+  sql(`update public.patients set phone='+27821234567' where id='${patient}'`);
   await doctor.locator("#notice-cap").fill("5");
   await doctor.getByRole("button", { name: "Save standing approval" }).click();
   await doctor.getByText("Standing approval saved.").waitFor();
@@ -137,6 +137,10 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   const file = sql(`select file_number from public.patients where id='${patient}'`);
   await staff.locator("#sms-patient").fill(file);
   await staff.getByRole("button", {name: new RegExp(file)}).click();
+  const secondFile = sql(`select file_number from public.patients where id<>'${patient}' and status='active' and archived_at is null and not public.patient_is_minor(is_minor,date_of_birth,current_date) and phone ~ '^\\+2782[0-9]{7}$' order by file_number limit 1`);
+  await staff.locator("#sms-patient").fill(secondFile);
+  await staff.getByRole("button",{name: new RegExp(secondFile)}).click();
+  await staff.getByText("2 selected · Up to 50 patients").waitFor();
   await staff.locator("#sms-message").fill("Please contact the practice.");
   await staff.getByRole("button", {name: "Check recipients"}).click();
   staff.once("dialog", dialog => dialog.accept());
@@ -150,11 +154,11 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   // Approve a future day to keep this proof independent of the local 18:00 cutoff.
   const scheduledFor = new Date(Date.now() + 86400000);
   scheduledFor.setUTCHours(8,0,0,0);
-  const approval = { snapshotSha256: snapshot, recipientCount: 1, segmentTotal: 1, estimatedCredits: 1, scheduledFor: scheduledFor.toISOString() };
+  const approval = { snapshotSha256: snapshot, recipientCount: 2, segmentTotal: 2, estimatedCredits: 2, scheduledFor: scheduledFor.toISOString() };
   const approvePath = `/api/v1/messages/campaigns/${review}/approve`;
   const deny = await staff.request.post(approvePath, { data: approval });
   assert([403,404].includes(deny.status()));
   assert.equal((await doctor.request.post(approvePath, { data: approval })).status(),200);
-  assert.equal(sql(`select status from public.sms_dispatches where campaign_id='${review}'`), "queued");
+  assert.equal(sql(`select distinct status from public.sms_dispatches where campaign_id='${review}'`), "queued");
   assert.deepEqual(errors, []);
 }

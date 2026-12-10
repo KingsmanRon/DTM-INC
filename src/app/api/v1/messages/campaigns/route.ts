@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
         recipientCount: c.recipient_count,
         segmentTotal: c.segment_total,
         ...(session.role === "doctor" ? { estimatedCredits: Number(c.estimated_credits) } : {}),
-        snapshotSha256: c.snapshot_sha256,
+        ...(session.role === "doctor" ? { snapshotSha256: c.snapshot_sha256 } : {}),
       },
     });
   } catch (err) {

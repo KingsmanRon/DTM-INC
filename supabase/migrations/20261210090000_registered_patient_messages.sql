@@ -111,14 +111,46 @@ revoke all on function public.check_registered_sms_claim() from public,anon,auth
 create trigger registered_sms_before_claim before update of status on public.sms_dispatches
  for each row when (new.status='claimed' and old.status='queued') execute function public.check_registered_sms_claim();
 
--- Column grants retain RLS on clinical reads. The doctor's finance screens
--- use the server client only after requireRole verifies doctor + AAL2.
+-- Clinical reads remain RLS-bound. Doctor projections independently verify MFA.
 revoke select on public.messaging_settings,public.sms_campaigns,public.sms_dispatches,public.sms_broadcasts from authenticated;
-grant select(id,sms_enabled,birthday_enabled,birthday_minor_policy,medical_aid_daily_cap)
+grant select(id,sms_enabled,birthday_enabled,birthday_minor_policy)
   on public.messaging_settings to authenticated;
 grant select(id,reference,audience,message_template,status,recipient_count,segment_total,created_at)
   on public.sms_campaigns to authenticated;
-grant select(id,purpose,campaign_id,status,recipient_e164,updated_at,send_before)
+grant select(id,purpose,campaign_id,status,updated_at,send_before)
   on public.sms_dispatches to authenticated;
 grant select(id,audience,accepted_count,recipient_count,sent_at) on public.sms_broadcasts to authenticated;
 revoke execute on function public.sms_spend_status(),public.sms_campaign_allowance(timestamptz) from authenticated;
+
+
+-- These owner-read views deliberately project only permitted columns. Their
+-- predicates check the requesting user before returning any practice data.
+create view public.clinical_sms_availability with (security_barrier=true) as
+ select sms_enabled, medical_aid_daily_cap>0 as medical_aid_available
+ from public.messaging_settings where id=1 and (select public.current_app_role()) in ('doctor','staff');
+create view public.clinical_sms_history with (security_barrier=true) as
+ select id,purpose,status,right(recipient_e164,3) as phone_ending,updated_at
+ from public.sms_dispatches where (select public.current_app_role()) in ('doctor','staff');
+create view public.doctor_sms_settings with (security_barrier=true) as
+ select sms_enabled,daily_credit_limit,monthly_credit_limit,max_campaign_credits,low_credit_threshold,
+   reminders_enabled,reminder_offsets_minutes,confirmations_enabled,birthday_enabled,birthday_send_time,
+   birthday_template,medical_aid_daily_cap
+ from public.messaging_settings where id=1 and (select public.current_app_role())='doctor'
+   and (select auth.jwt()->>'aal')='aal2';
+create view public.doctor_sms_campaigns with (security_barrier=true) as
+ select id,reference,audience,message_template,status,recipient_count,segment_total,created_at,snapshot_sha256,estimated_credits
+ from public.sms_campaigns where (select public.current_app_role())='doctor' and (select auth.jwt()->>'aal')='aal2';
+revoke all on public.clinical_sms_availability,public.clinical_sms_history,public.doctor_sms_settings,public.doctor_sms_campaigns
+ from public,anon,authenticated;
+grant select on public.clinical_sms_availability,public.clinical_sms_history,public.doctor_sms_settings,public.doctor_sms_campaigns to authenticated;
+
+create function public.doctor_sms_spend() returns table(spent_today numeric,spent_month numeric,daily_limit numeric,monthly_limit numeric)
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if public.current_app_role() is distinct from 'doctor' or (auth.jwt()->>'aal') is distinct from 'aal2' then
+   raise exception 'doctor verification required' using errcode='42501';
+ end if;
+ return query select * from public.sms_spend_status();
+end $$;
+revoke all on function public.doctor_sms_spend() from public,anon,service_role;
+grant execute on function public.doctor_sms_spend() to authenticated;
