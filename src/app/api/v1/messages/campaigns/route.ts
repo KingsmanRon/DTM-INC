@@ -47,11 +47,11 @@ export async function POST(req: NextRequest) {
       recipients: r.eligible.length,
       excluded: r.excluded,
       segments: r.segmentTotal,
-      estimatedCredits: r.estimatedCredits,
+      ...(session.role === "doctor" ? { estimatedCredits: r.estimatedCredits,
+        overCreditLimit: r.estimatedCredits > Math.min(settings.max_campaign_credits, settings.daily_credit_limit) } : {}),
       sample: r.eligible[0]?.body ?? fillTemplate(input.message, {}),
       sampleTo: r.eligible[0] ? maskPhone(r.eligible[0].e164) : null,
       overRecipientLimit: r.eligible.length > settings.max_campaign_recipients,
-      overCreditLimit: r.estimatedCredits > Math.min(settings.max_campaign_credits, settings.daily_credit_limit),
       smsEnabled: settings.sms_enabled,
     };
     if (input.dryRun) return jsonOk(summary);
@@ -94,8 +94,8 @@ export async function POST(req: NextRequest) {
         reference: c.reference,
         recipientCount: c.recipient_count,
         segmentTotal: c.segment_total,
-        estimatedCredits: Number(c.estimated_credits),
-        snapshotSha256: c.snapshot_sha256,
+        ...(session.role === "doctor" ? { estimatedCredits: Number(c.estimated_credits) } : {}),
+        ...(session.role === "doctor" ? { snapshotSha256: c.snapshot_sha256 } : {}),
       },
     });
   } catch (err) {

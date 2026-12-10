@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from "react";
 
-type Patient = { id: string; first_names: string; surname: string; file_number: string };
+export type Patient = { id: string; first_names: string; surname: string; file_number: string };
 
-export function PatientSelection({ multiple }: { multiple: boolean }) {
+export function PatientSelection({ multiple, selected, setSelected }: { multiple: boolean; selected: Patient[]; setSelected: (rows: Patient[]) => void }) {
   const [term, setTerm] = useState("");
-  const [selected, setSelected] = useState<Patient[]>([]);
   const [matches, setMatches] = useState<Patient[]>([]);
   const [status, setStatus] = useState("");
   useEffect(() => {
@@ -36,10 +35,10 @@ export function PatientSelection({ multiple }: { multiple: boolean }) {
     <input id="sms-patient" className="input" type="search" value={term} onChange={e => search(e.target.value)} autoComplete="off" placeholder="Enter at least 3 characters" />
     <p role="status" className="text-sm text-text-secondary">{status}</p>
     {matches.length > 0 && <ul className="divide-y divide-border-subtle border border-border-subtle rounded">{matches.map(p =>
-      <li key={p.id}><button type="button" className="w-full p-2 text-left hover:bg-bg-primary" disabled={selected.some(s => s.id === p.id)}
+      <li key={p.id}><button type="button" className="w-full p-2 text-left hover:bg-bg-primary" disabled={(multiple && selected.length >= 50) || selected.some(s => s.id === p.id)}
         onClick={() => { setSelected(multiple ? [...selected, p] : [p]); search(""); }}>
         {p.first_names} {p.surname} · {p.file_number}</button></li>)}</ul>}
-    <p className="text-sm">{selected.length} selected · Sending to registered patient selections is currently unavailable.</p>
+    <p className="text-sm">{selected.length} selected{multiple ? " · Up to 50 patients" : ""}</p>
     <ul>{selected.map(p => <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
       {p.first_names} {p.surname} · {p.file_number}<button className="btn-secondary" type="button" aria-label={`Remove ${p.file_number}`}
         onClick={() => setSelected(selected.filter(s => s.id !== p.id))}>Remove</button></li>)}</ul>

@@ -222,6 +222,7 @@ select throws_ok($$ select public.approve_sms_campaign((select id from camp), (s
   'PT409', null, 'a campaign is approved once');
 select ok((select bool_and(send_before = pg_temp.local_at(2, 0)) from public.sms_dispatches where campaign_id = (select id from camp)),
   'approved messages may only be sent on their scheduled day');
+reset role; -- the allowance is server-only
 select is((select day_committed from public.sms_campaign_allowance(pg_temp.local_at(1, 10)))
           - (select day_committed from public.sms_campaign_allowance(pg_temp.local_at(2, 10))), 2::numeric,
   'an approved campaign is counted against its own day only');

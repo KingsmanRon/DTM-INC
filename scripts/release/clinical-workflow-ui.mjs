@@ -10,7 +10,7 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await mkdir(directory, { recursive: true });
   const staff = ctx.staff.page;
   const doctor = ctx.doctor.page;
-  const patient = sql("select p.id from public.patients p join public.patient_documents d on d.patient_id=p.id where p.status='active' and d.archived_at is null order by p.file_number limit 1");
+  const patient = sql("select p.id from public.patients p join public.patient_documents d on d.patient_id=p.id where p.status='active' and not public.patient_is_minor(p.is_minor,p.date_of_birth,current_date) and d.archived_at is null order by p.file_number limit 1");
   const errors = [];
   for (const page of [staff, doctor]) page.on("pageerror", e => errors.push(e.message));
   async function capture(page, name, heading, width) {
@@ -95,19 +95,79 @@ export async function checkClinicalUi({ ctx, sql, evidence, revision }) {
   await staff.locator("#sms-message").fill("A".repeat(161));
   await staff.getByText("2 SMS parts for this example", { exact: false }).waitFor();
   await staff.locator("#sms-audience").selectOption("individual");
-  assert.equal(await staff.getByRole("button", { name: "Check recipients" }).count(), 0);
+  assert(await staff.getByRole("button", { name: "Check recipients" }).isDisabled());
   await staff.locator("#sms-patient").fill("NKA");
   await staff.getByRole("button", { name: /NKA-/ }).first().click();
-  await staff.getByText("1 selected ·", { exact: false }).waitFor();
+  await staff.getByText("1 selected", { exact: true }).waitFor();
   await staff.goto("/messages?section=campaigns");
   await staff.getByText("No campaigns yet.").waitFor();
-  await staff.goto("/appointments");
-  await staff.getByText("New appointment", { exact: true }).focus();
-  await staff.keyboard.press("Enter");
-  await staff.getByRole("link", { name: "Open referrals" }).waitFor();
+  await staff.goto("/appointments", { waitUntil: "networkidle" });
+  const disclosure = staff.locator("details").filter({ has: staff.locator("summary", { hasText: "New appointment" }) });
+  const summary = disclosure.locator("summary");
+  assert.equal(await disclosure.getAttribute("open"), null);
+  await summary.press("Enter");
+  const referrals = disclosure.getByRole("link", { name: "Open referrals" });
+  try {
+    await referrals.waitFor({timeout: 5000});
+  } catch (error) {
+    throw new Error("Appointment keyboard disclosure failed: " + JSON.stringify(await disclosure.evaluate(el => ({
+      open: el.open, focus: document.activeElement?.tagName, text: el.textContent, href: el.querySelector("a")?.pathname,
+    }))), {cause: error});
+  }
   await doctor.goto("/messages?section=approvals");
   await doctor.getByText("No campaigns are waiting for approval.").waitFor();
   await doctor.goto("/messages?section=settings");
   await doctor.getByText("Zoom Connect balance").waitFor();
+  // Only the isolated fixture server has the synthetic provider.
+  sql("update public.messaging_settings set sms_enabled=true where id=1");
+  sql(`update public.patients set phone='+27821234567' where id='${patient}'`);
+  await doctor.locator("#notice-cap").fill("5");
+  await doctor.getByRole("button", { name: "Save standing approval" }).click();
+  await doctor.getByText("Standing approval saved.").waitFor();
+  await staff.goto(`/patients/${patient}`);
+  await staff.getByRole("button", { name: "Documents", exact: true }).click();
+  await staff.getByRole("link", { name: "Prepare medical aid SMS" }).click();
+  await staff.getByRole("button", { name: "Check recipients" }).click();
+  const submission = staff.getByRole("button", { name: "Confirm submission and queue SMS" });
+  await submission.waitFor();
+  await staff.screenshot({ path: `${directory}/medical-aid-confirmation-mobile.png`, fullPage: true });
+  staff.once("dialog", dialog => dialog.accept());
+  await submission.click();
+  await staff.getByText(/Medical aid notice recorded/).waitFor();
+  const dispatch = `from public.sms_dispatches where purpose='medical_aid_submission' and patient_id='${patient}'`;
+  for (let i = 0; i < 40 && sql("select status " + dispatch) !== "submitted"; i++) await new Promise(r => setTimeout(r,250));
+  assert.equal(sql("select count(*) " + dispatch), "1");
+  assert.equal(sql("select status " + dispatch), "submitted");
+  sql(`select public.apply_sms_status(provider_message_id,'DELIVERED',1,'poll','fixture-delivered') ${dispatch}`);
+  await staff.goto("/messages?section=history");
+  await staff.getByText(/Delivered/).first().waitFor();
+  await staff.goto("/messages");
+  await staff.locator("#sms-audience").selectOption("selected_patients");
+  const file = sql(`select file_number from public.patients where id='${patient}'`);
+  await staff.locator("#sms-patient").fill(file);
+  await staff.getByRole("button", {name: new RegExp(file)}).click();
+  const secondFile = sql(`select file_number from public.patients where id<>'${patient}' and status='active' and archived_at is null and not public.patient_is_minor(is_minor,date_of_birth,current_date) and phone ~ '^\\+2782[0-9]{7}$' order by file_number limit 1`);
+  await staff.locator("#sms-patient").fill(secondFile);
+  await staff.getByRole("button",{name: new RegExp(secondFile)}).click();
+  await staff.getByText("2 selected · Up to 50 patients").waitFor();
+  await staff.locator("#sms-message").fill("Please contact the practice.");
+  await staff.getByRole("button", {name: "Check recipients"}).click();
+  staff.once("dialog", dialog => dialog.accept());
+  await staff.getByRole("button", {name:"Submit for doctor approval"}).click();
+  await staff.getByText(/Saved as SC-/).waitFor();
+  assert.equal(sql("select status from public.sms_campaigns where audience='registered_patients'"), "draft");
+  await doctor.goto("/messages?section=approvals");
+  await doctor.getByText("Please contact the practice.").waitFor();
+  const review = sql("select id from public.sms_campaigns where audience='registered_patients'");
+  const snapshot = sql(`select snapshot_sha256 from public.sms_campaigns where id='${review}'`);
+  // Approve a future day to keep this proof independent of the local 18:00 cutoff.
+  const scheduledFor = new Date(Date.now() + 86400000);
+  scheduledFor.setUTCHours(8,0,0,0);
+  const approval = { snapshotSha256: snapshot, recipientCount: 2, segmentTotal: 2, estimatedCredits: 2, scheduledFor: scheduledFor.toISOString() };
+  const approvePath = `/api/v1/messages/campaigns/${review}/approve`;
+  const deny = await staff.request.post(approvePath, { data: approval });
+  assert([403,404].includes(deny.status()));
+  assert.equal((await doctor.request.post(approvePath, { data: approval })).status(),200);
+  assert.equal(sql(`select distinct status from public.sms_dispatches where campaign_id='${review}'`), "queued");
   assert.deepEqual(errors, []);
 }

@@ -32,7 +32,7 @@ export type AuditAction =
   | "access_referral_declined" | "access_integration_denied"
   | "appointment_booked" | "appointment_cancelled" | "practice_closure_change"
   | "sms_broadcast_sent"
-  | "sms_campaign_created" | "sms_campaign_approved" | "sms_campaign_cancelled" | "sms_dispatch_resolved"
+  | "sms_campaign_created" | "sms_campaign_approved" | "sms_campaign_cancelled" | "sms_dispatch_resolved" | "medical_aid_notice_queued"
   | "messaging_settings_update" | "communication_preferences_update" | "patient_date_of_birth_set"
   | "patient_sms_guardian_set" | "patient_sms_guardian_revoked"
   | "appointment_rescheduled"

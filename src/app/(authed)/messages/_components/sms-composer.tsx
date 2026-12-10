@@ -3,13 +3,15 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatDate } from "@/lib/booking/slots";
-import { PatientSelection } from "./patient-selection";
+import { MEDICAL_AID_NOTICE } from "@/lib/notify/medical-aid";
+import { PatientSelection, type Patient } from "./patient-selection";
 import { fillTemplate, smsLength, TEMPLATE_FIELDS } from "@/lib/notify/sms-text";
 
 type Audience = "individual" | "selected_patients" | "appointments_on_date" | "appointments_in_closure" | "active_patients" | "selected_numbers";
 type Closure = { id: string; label: string };
 type Excluded = Record<string, number>;
 type Preview = {
+  previewToken?: string;
   considered: number;
   recipients: number;
   excluded: Excluded;
@@ -23,6 +25,7 @@ type Preview = {
 };
 
 const templates = {
+  "Medical aid submission": MEDICAL_AID_NOTICE,
   "Custom message": "",
   "Appointment reminder": "Dr Mtshali's rooms: Hi {first_name}, your appointment is on {date} at {time}. Please bring your ID and medical aid card.",
   "Practice closure": "Dr Mtshali's rooms: The practice will be closed. Please call the rooms if you need to rearrange your visit.",
@@ -34,6 +37,8 @@ const templates = {
 type Template = keyof typeof templates;
 
 const EXCLUSION_LABEL: Record<string, string> = {
+  no_guardian: "no verified guardian contact",
+  unavailable: "patient file unavailable",
   invalid: "not a valid number",
   not_mobile: "landline",
   unsupported_country: "country not supported",
@@ -54,25 +59,32 @@ const SAMPLE = {
 
 export function SmsComposer({
   defaultDate,
+  routineAvailable,
+  initialPatient,
   isDoctor,
   closures,
 }: {
+  routineAvailable: boolean;
+  initialPatient: Patient | null;
   defaultDate: string;
   isDoctor: boolean;
   closures: Closure[];
 }) {
   const router = useRouter();
-  const [audience, setAudience] = useState<Audience>("appointments_on_date");
+  const [audience, setAudience] = useState<Audience>(initialPatient ? "individual" : "appointments_on_date");
+  const [selected, setSelected] = useState<Patient[]>(initialPatient ? [initialPatient] : []);
+  const [requestId, setRequestId] = useState("");
   const [date, setDate] = useState(defaultDate);
   const [closureId, setClosureId] = useState(closures[0]?.id ?? "");
   const [numbers, setNumbers] = useState("");
-  const [template, setTemplate] = useState<Template>("Appointment reminder");
+  const [template, setTemplate] = useState<Template>(initialPatient ? "Medical aid submission" : "Appointment reminder");
   const [message, setMessage] = useState(templates[template]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState<"preview" | "create" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
+  const routine = audience === "individual" && template === "Medical aid submission";
   const appointment = audience === "appointments_on_date" || audience === "appointments_in_closure";
   const selection = audience === "individual" || audience === "selected_patients";
   const fields: readonly string[] = appointment ? TEMPLATE_FIELDS : audience === "selected_numbers" ? [] : ["first_name"];
@@ -83,8 +95,8 @@ export function SmsComposer({
     ? "Dr Mtshali's rooms: Please remember your appointment. Bring your ID and medical aid card."
     : templates[name];
   const audiences: [Audience, string][] = [
-    ["individual", "Individual patient (preview only)"],
-    ["selected_patients", "Selected registered patients (preview only)"],
+    ["individual", "Individual patient"],
+    ["selected_patients", "Selected registered patients"],
     ["appointments_on_date", "Patients booked on a date"],
     ["appointments_in_closure", "Patients booked during a closure"],
     ["active_patients", "All active patients with a cellphone number"],
@@ -101,19 +113,23 @@ export function SmsComposer({
   }
 
   async function call(dryRun: boolean) {
-    if (selection || unsupported.length || busy || (!dryRun && !preview)) return;
-    if (!dryRun && !window.confirm(`Submit this campaign for doctor approval? The preview includes ${preview?.recipients} recipients. No messages are sent at this step.`)) return;
+    if ((selection && !selected.length) || unsupported.length || busy || (!dryRun && !preview)) return;
+    if (!dryRun && !window.confirm(routine ? "Confirm that the documents have already been sent to the medical aid scheme and queue this SMS for the selected patient?" : `Submit this campaign for doctor approval? The preview includes ${preview?.recipients} recipients. No messages are sent at this step.`)) return;
     setPreview(null);
     setBusy(dryRun ? "preview" : "create");
     setError(null);
     setDone(null);
     try {
-      const res = await fetch("/api/v1/messages/campaigns", {
+      const key = dryRun ? crypto.randomUUID() : requestId;
+      if (dryRun) setRequestId(key);
+      const res = await fetch(routine ? "/api/v1/messages/medical-aid" : "/api/v1/messages/campaigns", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          audience,
+        body: JSON.stringify(routine ? { patientId: selected[0]?.id, dryRun, requestId: key,
+          ...(!dryRun && { confirmedSubmission: true, previewToken: preview?.previewToken }) } : {
+          audience: selection ? "registered_patients" : audience,
+          patientIds: selection ? selected.map(p => p.id) : undefined,
           date: audience === "appointments_on_date" ? date : undefined,
           closureId: audience === "appointments_in_closure" ? closureId : undefined,
           numbers: audience === "selected_numbers" ? numbers : undefined,
@@ -133,7 +149,7 @@ export function SmsComposer({
       setPreview(json as unknown as Preview);
       if (!dryRun) {
         setDone(
-          `Saved as ${json.campaign?.reference}. Nothing is sent until the doctor approves it in Campaign approvals.`
+          routine ? `Medical aid notice recorded. Status: ${json.status}. See Message history for delivery updates.` : `Saved as ${json.campaign?.reference}. Nothing is sent until the doctor approves it in Campaign approvals.`
         );
         setPreview(null);
         router.refresh();
@@ -157,6 +173,7 @@ export function SmsComposer({
           const next = e.target.value as Audience;
           const fresh = message === templateBody(template, appointment);
           change(setAudience)(next);
+          setSelected([]);
           if (fresh) {
             const nextTemplate = next === "appointments_in_closure" ? "Practice closure" : next === "appointments_on_date" ? "Appointment reminder" : "Custom message";
             setTemplate(nextTemplate);
@@ -164,7 +181,7 @@ export function SmsComposer({
           }
         }}>{audiences.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
       </div>
-      {selection && <PatientSelection key={audience} multiple={audience === "selected_patients"} />}
+      {selection && <PatientSelection key={audience} multiple={audience === "selected_patients"} selected={selected} setSelected={change(setSelected)} />}
 
       {audience === "appointments_on_date" ? (
         <div>
@@ -205,25 +222,26 @@ export function SmsComposer({
           const next = e.target.value as Template;
           if (message.trim() && message !== templateBody(template, appointment) && !window.confirm("Replace your edited message with this template?")) return;
           setTemplate(next); change(setMessage)(templateBody(next, appointment));
-        }}>{Object.keys(templates).map(name => <option key={name}>{name}</option>)}</select></div>
+        }}>{Object.keys(templates).filter(name => name !== "Medical aid submission" || audience === "individual").map(name => <option key={name}>{name}</option>)}</select></div>
       <div>
         <label className="label" htmlFor="sms-message">Message</label>
-        <textarea id="sms-message" className="input" rows={5} maxLength={918} value={message}
+        <textarea id="sms-message" className="input" rows={5} maxLength={918} readOnly={routine} value={message}
           onChange={(e) => change(setMessage)(e.target.value)} aria-describedby="sms-message-help" />
         <p id="sms-message-help" className="text-xs text-text-secondary mt-1">
-          {fields.length ? "Available fields: " + fields.map(f => `{${f}}`).join(", ") + "." : "Use plain text for custom numbers."} Leave out clinical details.
+          {routine ? "This notice uses the exact wording authorised by the doctor." : fields.length ? "Available fields: " + fields.map(f => `{${f}}`).join(", ") + "." : "Use plain text for custom numbers."} Leave out clinical details.
         </p>
         {unsupported.length > 0 && <p role="alert" className="text-state-warning text-sm">Remove unsupported fields: {unsupported.join(", ")}.</p>}
       </div>
       </fieldset>
-      {!selection && <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn-secondary" disabled={busy !== null || !message.trim() || unsupported.length > 0 || (audience === "appointments_in_closure" && !closureId) || (audience === "selected_numbers" && !numbers.trim()) || (audience === "appointments_on_date" && !date)} onClick={() => call(true)}>
+      {routine && !routineAvailable && <p role="status">This notice needs standing doctor approval and an available SMS service.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-secondary" disabled={busy !== null || (selection && selected.length === 0) || (routine && !routineAvailable) || !message.trim() || unsupported.length > 0 || (audience === "appointments_in_closure" && !closureId) || (audience === "selected_numbers" && !numbers.trim()) || (audience === "appointments_on_date" && !date)} onClick={() => call(true)}>
           {busy === "preview" ? "Checking…" : "Check recipients"}
         </button>
         {preview && preview.recipients > 0 && !preview.overRecipientLimit && <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => call(false)}>
-          {busy === "create" ? "Submitting…" : "Submit for doctor approval"}
+          {busy === "create" ? "Submitting…" : routine ? "Confirm submission and queue SMS" : "Submit for doctor approval"}
         </button>}
-      </div>}
+      </div>
       {error && <p role="alert" className="text-sm text-state-danger">{error}</p>}
       {done && <p role="status" className="text-sm text-state-success">{done}</p>}
     </section>
@@ -232,7 +250,7 @@ export function SmsComposer({
       <p className="text-xs text-text-secondary">Personalised fields use example details.</p>
       <p className="rounded-lg border-l-2 border-accent-teal bg-bg-primary p-4 whitespace-pre-wrap break-words">{example || "Your message will appear here."}</p>
       <p className="text-sm text-text-secondary">{length.parts} SMS {length.parts === 1 ? "part" : "parts"} for this example · {length.encoding}</p>
-      {busy === "create" && <p role="status" className="text-sm">Submitting for approval…</p>}
+      {busy === "create" && <p role="status" className="text-sm">{routine ? "Queueing the notice…" : "Submitting for approval…"}</p>}
       {preview ? (
         <div className="rounded-lg border border-border-subtle bg-bg-primary p-3 text-sm space-y-2" role="status">
           <p>

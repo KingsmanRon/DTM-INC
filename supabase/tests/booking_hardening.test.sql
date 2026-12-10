@@ -99,9 +99,9 @@ select throws_ok($$ select * from public.reschedule_appointment((select id from 
   'PT409', null, 'cannot move onto a booked time');
 select is((select old_starts_at from public.reschedule_appointment((select id from b1), current_setting('test.t3')::timestamptz, 'Doctor in theatre')),
   current_setting('test.t1')::timestamptz, 'reception moves the appointment');
-select is((select status from public.sms_dispatches where dedupe_key = 'test:rem:b1'), 'stale', 'the old reminder goes stale in the same transaction');
 select is((select reschedule_count from public.appointments where id = (select id from b1)), 1, 'the move is counted');
 reset role;
+select is((select status from public.sms_dispatches where dedupe_key = 'test:rem:b1'), 'stale', 'the old reminder goes stale in the same transaction');
 select ok(exists (select 1 from public.audit_log_outbox o where o.payload_json ->> 'action' = 'appointment_rescheduled'
                   and o.payload_json ->> 'entityId' = (select id::text from b1)), 'the move is audited');
 
@@ -127,6 +127,7 @@ select public.enqueue_sms_dispatch('booking_confirmation', 'test:conf:b2', '+278
   now() + interval '1 hour', (select id from b2), null);
 select pg_temp.impersonate('22222222-2222-2222-2222-222222222222');
 select public.cancel_appointment((select id from b2), 'Patient phoned');
+reset role; -- internal deduplication keys are server-only
 select is((select status from public.sms_dispatches where dedupe_key = 'test:conf:b2'), 'stale', 'cancelling stales queued messages');
 
 -- ── 26-30: which reminders are due ─────────────────────────────────────────
