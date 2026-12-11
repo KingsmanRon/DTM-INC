@@ -274,3 +274,10 @@ describe("configuration", () => {
     expect(scrubError("x".repeat(500))).toHaveLength(200);
   });
 });
+
+describe("uncertain provider outcomes", () => {
+  it("reconciles an HTTP 408 before any further submission", async () => {
+    const result = await submitBatch(msgs(1), config, mockFetch(json({}, 408)));
+    expect(result.outcomes).toMatchObject([{ outcome: "unknown", error: "http_408" }]);
+  });
+});

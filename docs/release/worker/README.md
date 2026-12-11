@@ -4,7 +4,7 @@
 
 The DTM Vercel team uses Hobby. Production commit 5847679 has four active legacy jobs. Communications requests 06:15 UTC daily (08:15 SAST). Hobby schedules have hour-level precision. The route excludes browser-session middleware and the custom domain accepts requests. Both missing and invalid authorisation returned 401. Vercel exposes one hour of runtime history on this team. The dashboard's unavailable invocation metric cannot establish whether the original automatic run happened. A manual Vercel run at 09:19 SAST left the original one-recipient campaign queued with `insufficient_credits`, no provider ID and no recorded actual charge. Released claims decrement the attempts counter.
 
-Supabase contained zero active cron jobs at inspection. Both application roles could read the pg_net request queue. The only other routine found referencing net.http was the managed grant helper. Check external clients, triggers and hooks before any separate removal. Keep real authentication headers out of that queue.
+Supabase contained zero active cron jobs at inspection. Both application roles could read the pg_net request queue. The only other routine found referencing net.http was the managed grant helper. A rolled-back rehearsal on the managed production engine created the disabled job and confirmed both application roles lacked access to the private HTTP schema. No job persisted. Check external clients, triggers and hooks before any separate removal. Keep real authentication headers out of that queue.
 
 ## Five-minute scheduler
 

@@ -108,7 +108,7 @@ export async function submitBatch(
 
   if (res.status === 401 || res.status === 403) return { outcomes: all("released", `http_${res.status}`), halt: "auth" };
   if (res.status === 429) return { outcomes: all("released", "http_429"), halt: "rate_limited" };
-  if (res.status >= 500) return { outcomes: all("unknown", `http_${res.status}`), halt: null };
+  if (res.status === 408 || res.status >= 500) return { outcomes: all("unknown", `http_${res.status}`), halt: null };
   if (!res.ok) {
     const text = await readErrorText(res);
     if (res.status === 402 || NO_CREDIT.test(text)) {
@@ -116,7 +116,7 @@ export async function submitBatch(
     }
     // A 4xx for the whole request (malformed body, unknown endpoint): nothing
     // was accepted. Final, so a broken request cannot loop forever.
-    return { outcomes: all("rejected", `http_${res.status}${text ? `:${scrubError(text)}` : ""}`), halt: null };
+    return { outcomes: all("rejected", `http_${res.status}`), halt: null };
   }
 
   let body: unknown;
@@ -137,12 +137,12 @@ export async function submitBatch(
     const error = r.error === undefined || r.error === null ? "" : String(r.error).trim();
     if (id && !error) return { id: m.dispatchId, outcome: "submitted", provider_message_id: id.slice(0, 100) };
     // Both an id and an error: it may have been accepted. Look it up.
-    if (id && error) return { id: m.dispatchId, outcome: "unknown", error: `ambiguous:${scrubError(error)}` };
+    if (id && error) return { id: m.dispatchId, outcome: "unknown", error: "ambiguous_provider_response" };
     if (error && NO_CREDIT.test(error)) {
       noCredit = true;
       return { id: m.dispatchId, outcome: "released", error: "insufficient_credits" };
     }
-    if (error) return { id: m.dispatchId, outcome: "rejected", error: scrubError(error) };
+    if (error) return { id: m.dispatchId, outcome: "rejected", error: "provider_rejected" };
     return { id: m.dispatchId, outcome: "unknown", error: "no_message_id" };
   });
   return { outcomes, halt: noCredit ? "insufficient_credits" : null };

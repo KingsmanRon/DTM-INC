@@ -13,10 +13,6 @@ end $$;
 create or replace function dtm_scheduler.tick() returns void
 language plpgsql security invoker
 set search_path = ''
-set http.curlopt_connecttimeout_ms = '5000'
-set http.curlopt_timeout_ms = '55000'
-set http.curlopt_ssl_verifyhost = '2'
-set http.curlopt_ssl_verifypeer = '1'
 as $$
 declare
   bearer text;
@@ -25,13 +21,20 @@ begin
   select decrypted_secret into strict bearer from vault.decrypted_secrets where name='dtm_cron_secret';
   if nullif(bearer,'') is null then raise exception 'Missing scheduler configuration'; end if;
   begin
+    -- These are libcurl options scoped to this dedicated cron connection.
+    perform dtm_scheduler.http_set_curlopt('CURLOPT_CONNECTTIMEOUT_MS','5000');
+    perform dtm_scheduler.http_set_curlopt('CURLOPT_TIMEOUT_MS','55000');
+    perform dtm_scheduler.http_set_curlopt('CURLOPT_SSL_VERIFYHOST','2');
+    perform dtm_scheduler.http_set_curlopt('CURLOPT_SSL_VERIFYPEER','1');
     select * into reply from dtm_scheduler.http(row('GET',
       'https://dtmhealth.co.za/api/v1/internal/communications/tick',
       array[row('Authorization','Bearer ' || bearer)::dtm_scheduler.http_header],
       null,null)::dtm_scheduler.http_request);
+    perform dtm_scheduler.http_reset_curlopt();
     if reply.status <> 200 or (reply.content::jsonb->'ok') is distinct from 'true'::jsonb
     then raise exception 'Tick unsuccessful'; end if;
   exception when others then
+    perform dtm_scheduler.http_reset_curlopt();
     -- Omit upstream response bodies, headers and extension diagnostics from cron history.
     raise exception 'DTM communications tick unsuccessful';
   end;
