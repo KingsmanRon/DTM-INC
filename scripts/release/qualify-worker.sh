@@ -56,3 +56,11 @@ wait "$first"; wait "$second"
 [[ $(cat "$fixture/a" "$fixture/b" | sort | tr -d '\n') == 01 ]]
 [[ $(sql -c "select attempts from public.sms_dispatches where dedupe_key='ci-concurrent-claim' and status='claimed'") == 1 ]]
 echo 'Concurrent workers claimed the fixture exactly once.'
+
+# The production runbook queries must parse and pass on the installed fixture.
+sql < docs/release/worker/preflight.sql > "$fixture/preflight.out"
+sql < docs/release/worker/verify-production.sql > "$fixture/verify.out"
+awk -F'|' 'NF==2 {print "  " $0}' "$fixture/verify.out"
+if awk -F'|' 'NF==2 && $2!="t" {bad=1} END {exit !bad}' "$fixture/verify.out"; then exit 1; fi
+[[ $(awk -F'|' 'NF==2' "$fixture/verify.out" | wc -l) -ge 15 ]]
+echo 'Production verification queries passed on the fixture.'
