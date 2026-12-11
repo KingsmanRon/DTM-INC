@@ -1,0 +1,32 @@
+groups:
+  - name: dtm-communications
+    interval: 30s
+    rules:
+      - alert: DtmCommunicationsWorkerMissing
+        expr: time() - dtm_communications_last_success_timestamp_seconds >= 1200
+        labels:
+          service: dtm-communications
+      - alert: DtmCommunicationsDispatchOverdue
+        expr: dtm_communications_oldest_overdue_seconds > 600
+        labels:
+          service: dtm-communications
+      - alert: DtmCommunicationsProviderAuthentication
+        expr: dtm_communications_provider_auth_failure == 1
+        labels:
+          service: dtm-communications
+      - alert: DtmCommunicationsLowCredits
+        expr: dtm_communications_low_credits == 1
+        labels:
+          service: dtm-communications
+      - alert: DtmCommunicationsManualReconciliation
+        expr: dtm_communications_manual_review > 0
+        labels:
+          service: dtm-communications
+      - alert: DtmCommunicationsBalanceUnavailable
+        expr: dtm_communications_balance_unavailable == 1
+        labels:
+          service: dtm-communications
+      - alert: DtmCommunicationsMonitorUnavailable
+        expr: up{job="dtm-communications"} == 0 or absent(up{job="dtm-communications"})
+        labels:
+          service: dtm-communications

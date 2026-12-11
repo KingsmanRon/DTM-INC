@@ -1,7 +1,7 @@
 // The SMS outbox worker (docs/hardening/03-adr-communications-outbox.md).
 //
 // Requests never talk to Zoom Connect. They queue a message (enqueueSms) and
-// the worker sends it: every 5 minutes from pg_cron, once a day from Vercel
+// the worker sends it: every five minutes from the practice scheduler, once a day from Vercel
 // as a fallback, and straight after a booking via next/server after().
 //
 // One tick, within a time budget:
@@ -114,6 +114,15 @@ export function practiceClock(d: Date): { date: string; hhmm: string; year: numb
   return { date: iso.slice(0, 10), hhmm: iso.slice(11, 16), year: local.getUTCFullYear() };
 }
 
+function safeProviderCode(err: unknown): string {
+  if (err instanceof Error && /^http_[1-5]\d\d$/.test(err.message)) return err.message;
+  return "provider_lookup_failed";
+}
+
+function isAuthFailure(err: unknown) {
+  return err instanceof Error && ["http_401", "http_403"].includes(err.message);
+}
+
 export async function runCommunicationsTick(deps: TickDeps): Promise<TickReport> {
   const { admin, provider } = deps;
   const now = deps.now ?? (() => new Date());
@@ -188,6 +197,7 @@ export async function runCommunicationsTick(deps: TickDeps): Promise<TickReport>
         patientId: a.patient_id,
       });
       if (outcome === "queued") r.remindersQueued++;
+      if (outcome === "error") fail("enqueue_reminder", "db_error");
     }
   }
 
@@ -205,6 +215,7 @@ export async function runCommunicationsTick(deps: TickDeps): Promise<TickReport>
         patientId: p.patient_id,
       });
       if (outcome === "queued") r.birthdaysQueued++;
+      if (outcome === "error") fail("enqueue_birthday", "db_error");
     }
   }
 
@@ -279,7 +290,8 @@ export async function runCommunicationsTick(deps: TickDeps): Promise<TickReport>
         else r.reconciled++;
       } catch (err) {
         // Zoom Connect could not answer: try again next tick.
-        fail("reconcile_lookup", (err as Error).message);
+        if (isAuthFailure(err)) r.halted = "auth";
+        fail("reconcile_lookup", safeProviderCode(err));
       }
     }
   }
@@ -293,22 +305,28 @@ export async function runCommunicationsTick(deps: TickDeps): Promise<TickReport>
       try {
         const m = await provider.getMessage(d.provider_message_id);
         if (m?.status && m.status !== "PENDING") {
-          await admin.rpc("apply_sms_status", {
+          const { error: applyError } = await admin.rpc("apply_sms_status", {
             p_provider_message_id: d.provider_message_id,
             p_provider_status: m.status,
             p_credits: m.credits,
             p_source: "poll",
             p_event_key: `poll:${d.id}:${m.status}`,
           });
+          if (applyError) { fail("apply_status", applyError.code); continue; }
         }
-        await admin.rpc("touch_sms_dispatch", { p_id: d.id });
+        const { error: touchError } = await admin.rpc("touch_sms_dispatch", { p_id: d.id });
+        if (touchError) { fail("touch", touchError.code); continue; }
         r.polled++;
       } catch (err) {
-        fail("poll_lookup", (err as Error).message);
+        if (isAuthFailure(err)) r.halted = "auth";
+        fail("poll_lookup", safeProviderCode(err));
       }
     }
   }
 
-  if (full) await admin.rpc("prune_rate_limits");
+  if (full) {
+    const { error } = await admin.rpc("prune_rate_limits");
+    if (error) fail("prune", error.code);
+  }
   return r;
 }
