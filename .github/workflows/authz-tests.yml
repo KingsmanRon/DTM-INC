@@ -32,7 +32,7 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
 
       - name: Start local database (applies all migrations from 0001)
         run: supabase db start
@@ -49,3 +49,6 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
           bash scripts/test-record-concurrency.sh
+
+      - name: Qualify private cron transport and concurrent SMS claims
+        run: bash scripts/release/qualify-worker.sh
