@@ -64,3 +64,12 @@ awk -F'|' 'NF==2 {print "  " $0}' "$fixture/verify.out"
 if awk -F'|' 'NF==2 && $2!="t" {bad=1} END {exit !bad}' "$fixture/verify.out"; then exit 1; fi
 [[ $(awk -F'|' 'NF==2' "$fixture/verify.out" | wc -l) -ge 15 ]]
 echo 'Production verification queries passed on the fixture.'
+
+# The paste-ready production file must match the migration and installer.
+cp docs/release/worker/apply-production.sql "$fixture/apply.committed"
+bash scripts/release/build-apply-production.sh
+cmp -s "$fixture/apply.committed" docs/release/worker/apply-production.sql
+echo 'apply-production.sql matches the reviewed migration and installer.'
+sql -c "insert into supabase_migrations.schema_migrations(version, name) values ('20261211093000', 'communication_worker_health') on conflict (version) do nothing"
+[[ $(sql -c "select count(*) from supabase_migrations.schema_migrations where version='20261211093000'") == 1 ]]
+echo 'Migration-history row shape accepted.'
