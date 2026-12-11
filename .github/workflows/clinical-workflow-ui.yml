@@ -6,6 +6,8 @@ on:
       - "src/app/(authed)/messages/**"
       - "src/app/(authed)/patients/*/_components/documents-tab.tsx"
       - "src/app/book/**"
+      - "src/lib/notify/**"
+      - "src/app/api/v1/internal/communications/**"
       - "scripts/release/clinical-workflow-ui.mjs"
       - ".github/workflows/clinical-workflow-ui.yml"
 permissions:

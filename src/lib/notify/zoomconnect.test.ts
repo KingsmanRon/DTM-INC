@@ -9,6 +9,7 @@ import {
   getBalance,
   getMessage,
   normalizeZoomConnectStatus,
+  providerCode,
   scrubError,
   submitBatch,
 } from "@/lib/notify/zoomconnect";
@@ -141,17 +142,38 @@ describe("submitBatch: authentication failure", () => {
 });
 
 describe("submitBatch: insufficient credits", () => {
-  it("HTTP 402 releases and halts", async () => {
-    const out = await submitBatch(msgs(2), config, mockFetch(json({ message: "Payment required" }, 402)));
+  it("HTTP 402 releases and halts, keeping status and code only", async () => {
+    const out = await submitBatch(msgs(2), config, mockFetch(json({ code: "PAYMENT", message: "Payment required" }, 402)));
     expect(out.halt).toBe("insufficient_credits");
-    expect(out.outcomes.every((o) => o.outcome === "released" && o.error === "insufficient_credits")).toBe(true);
+    expect(out.outcomes.every((o) => o.outcome === "released" && o.error === "insufficient_credits:http_402:PAYMENT")).toBe(true);
   });
 
-  it("HTTP 400 with a RestErrorDTO about credits releases and halts", async () => {
+  it("HTTP 402 without a body still releases and halts", async () => {
+    const out = await submitBatch(msgs(1), config, mockFetch(new Response("", { status: 402 })));
+    expect(out).toEqual({ halt: "insufficient_credits", outcomes: [expect.objectContaining({ outcome: "released", error: "insufficient_credits:http_402" })] });
+  });
+
+  it("HTTP 400 with a RestErrorDTO saying credit is insufficient releases and halts", async () => {
     const body = { code: 400, status: "BAD_REQUEST", message: "Insufficient credits to send message", developerMessage: "" };
     const out = await submitBatch(msgs(2), config, mockFetch(json(body, 400)));
     expect(out.halt).toBe("insufficient_credits");
-    expect(out.outcomes.every((o) => o.outcome === "released")).toBe(true);
+    expect(out.outcomes.every((o) => o.outcome === "released" && o.error === "insufficient_credits:http_400:400")).toBe(true);
+  });
+
+  it("an explicit credit error code is enough", async () => {
+    const out = await submitBatch(msgs(1), config, mockFetch(json({ code: "INSUFFICIENT_CREDITS", message: "" }, 400)));
+    expect(out.halt).toBe("insufficient_credits");
+    expect(out.outcomes[0]!.error).toBe("insufficient_credits:http_400:INSUFFICIENT_CREDITS");
+  });
+
+  it.each([
+    "Your account balance could not be determined",
+    "Credit card details invalid",
+    "Invalid request: see balance documentation",
+  ])("a 4xx that only mentions credit or balance (%s) is not a credit halt", async (message) => {
+    const out = await submitBatch(msgs(1), config, mockFetch(json({ code: "BAD_REQUEST", message }, 400)));
+    expect(out.halt).toBe("provider_rejected");
+    expect(out.outcomes[0]).toMatchObject({ outcome: "needs_review", error: "http_400:BAD_REQUEST" });
   });
 
   it("a per-message credit error releases that message only, keeps the accepted ones, and halts", async () => {
@@ -160,7 +182,30 @@ describe("submitBatch: insufficient credits", () => {
     );
     const out = await submitBatch(msgs(2), config, f);
     expect(out.outcomes.map((o) => o.outcome)).toEqual(["submitted", "released"]);
+    expect(out.outcomes[1]!.error).toBe("insufficient_credits:message");
     expect(out.halt).toBe("insufficient_credits");
+  });
+
+  it("a per-message error that only mentions balance rejects that message without halting", async () => {
+    const f = mockFetch(json({ sendSmsResponses: [{ messageId: null, error: "Recipient balance check failed" }] }));
+    const out = await submitBatch(msgs(1), config, f);
+    expect(out).toEqual({ halt: null, outcomes: [expect.objectContaining({ outcome: "rejected", error: "provider_rejected" })] });
+  });
+});
+
+describe("providerCode", () => {
+  it.each([
+    ["INVALID_REQUEST", "INVALID_REQUEST"],
+    [400, "400"],
+    ["  E-12.3 ", "E-12.3"],
+    ["has spaces", null],
+    ["+27825550000", null],
+    ["27825550000", null],
+    ["x".repeat(41), null],
+    [{ nested: true }, null],
+    [null, null],
+  ])("%j -> %j", (input, expected) => {
+    expect(providerCode(input)).toBe(expected);
   });
 });
 
@@ -176,11 +221,20 @@ describe("submitBatch: other failures", () => {
     expect(out.outcomes.every((o) => o.outcome === "unknown")).toBe(true);
   });
 
-  it("another 4xx rejects the batch (final, so it cannot loop) with a scrubbed reason", async () => {
-    const out = await submitBatch(msgs(1), config, mockFetch(json({ message: "Bad number +27825550000" }, 400)));
-    expect(out.outcomes[0]!.outcome).toBe("rejected");
-    expect(out.outcomes[0]!.error).toMatch(/^http_400/);
-    expect(out.outcomes[0]!.error).not.toMatch(/5550000/);
+  it("another 4xx holds the batch for review (never an endless retry) with status and code only", async () => {
+    const body = { code: "INVALID_NUMBER", status: "BAD_REQUEST", message: "Bad number +27825550000", developerMessage: "Hello 0" };
+    const out = await submitBatch(msgs(2), config, mockFetch(json(body, 400)));
+    expect(out.halt).toBe("provider_rejected");
+    expect(out.outcomes.every((o) => o.outcome === "needs_review" && o.error === "http_400:INVALID_NUMBER")).toBe(true);
+    expect(JSON.stringify(out)).not.toMatch(/5550000|Hello 0|Bad number/);
+  });
+
+  it.each([
+    [404, new Response("<html>Not found</html>", { status: 404 })],
+    [422, json({ code: "+27825550000", message: "x" }, 422)],
+  ])("HTTP %i with no usable code keeps the status only", async (status, response) => {
+    const out = await submitBatch(msgs(1), config, mockFetch(response));
+    expect(out).toEqual({ halt: "provider_rejected", outcomes: [expect.objectContaining({ outcome: "needs_review", error: `http_${status}` })] });
   });
 
   it("interrupted dispatch: a timeout or dropped connection is unknown, never retried blindly", async () => {
@@ -272,5 +326,12 @@ describe("configuration", () => {
   it("scrubError removes numbers and caps length", () => {
     expect(scrubError("Number 082 555 1234 invalid")).toBe("Number # invalid");
     expect(scrubError("x".repeat(500))).toHaveLength(200);
+  });
+});
+
+describe("uncertain provider outcomes", () => {
+  it("reconciles an HTTP 408 before any further submission", async () => {
+    const result = await submitBatch(msgs(1), config, mockFetch(json({}, 408)));
+    expect(result.outcomes).toMatchObject([{ outcome: "unknown", error: "http_408" }]);
   });
 });

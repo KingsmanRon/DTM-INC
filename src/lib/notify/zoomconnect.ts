@@ -59,22 +59,40 @@ export function scrubError(text: unknown): string {
     .slice(0, 200);
 }
 
-// "Insufficient credits" is not a property of the message: topping up fixes
-// it, so the message goes back to the queue instead of failing.
-const NO_CREDIT = /credit|balance|insufficient\s+funds/i;
+// Insufficient credit is not a property of the message: topping up fixes it,
+// so the message goes back to the queue instead of failing. Only an explicit
+// statement counts (HTTP 402, or a code or message that says credit is
+// insufficient/exhausted). A reply that merely mentions "credit" or "balance"
+// does not halt the worker, so an unrelated 4xx cannot become an endless retry.
+export const NO_CREDIT =
+  /\binsufficient[\s_-]*(credits?|funds|balance)\b|\bnot[\s_-]+enough[\s_-]+credits?\b|\bout[\s_-]+of[\s_-]+credits?\b|\bno[\s_-]+credits?([\s_-]+(left|remaining|available))?\b|\bcredits?[\s_-]+(balance[\s_-]+)?(exhausted|depleted|too[\s_-]+low)\b|\b(zero|low)[\s_-]+(credit[\s_-]+)?balance\b/i;
 
-async function readErrorText(res: Response): Promise<string> {
+// RestErrorDTO.code, kept only when it is a short token: never message text,
+// numbers that could be a phone number, or anything with spaces.
+export function providerCode(value: unknown): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const code = String(value).trim();
+  return /^[A-Za-z0-9_.-]{1,40}$/.test(code) && !/\d{6,}/.test(code) ? code : null;
+}
+
+// The reason stored for a whole-request failure: HTTP status plus the
+// RestErrorDTO code. The message text is only used to classify, never kept.
+async function readError(res: Response): Promise<{ reason: string; code: string | null; text: string }> {
+  let code: string | null = null;
+  let text = "";
   try {
-    const text = (await res.text()).slice(0, 2_000);
+    const raw = (await res.text()).slice(0, 2_000);
     try {
-      const j = JSON.parse(text) as { message?: unknown; developerMessage?: unknown; error?: unknown };
-      return String(j.message ?? j.developerMessage ?? j.error ?? "");
+      const j = JSON.parse(raw) as { code?: unknown; message?: unknown; developerMessage?: unknown; error?: unknown };
+      code = providerCode(j?.code);
+      text = [j?.message, j?.developerMessage, j?.error].filter((x) => typeof x === "string").join(" ");
     } catch {
-      return text;
+      text = raw;
     }
   } catch {
-    return "";
+    // Unreadable body: classify on the status alone.
   }
+  return { reason: code ? `http_${res.status}:${code}` : `http_${res.status}`, code, text };
 }
 
 // Submit up to BATCH_SIZE messages; see SubmitOutcome for the four outcomes.
@@ -108,15 +126,17 @@ export async function submitBatch(
 
   if (res.status === 401 || res.status === 403) return { outcomes: all("released", `http_${res.status}`), halt: "auth" };
   if (res.status === 429) return { outcomes: all("released", "http_429"), halt: "rate_limited" };
-  if (res.status >= 500) return { outcomes: all("unknown", `http_${res.status}`), halt: null };
+  if (res.status === 408 || res.status >= 500) return { outcomes: all("unknown", `http_${res.status}`), halt: null };
   if (!res.ok) {
-    const text = await readErrorText(res);
-    if (res.status === 402 || NO_CREDIT.test(text)) {
-      return { outcomes: all("released", "insufficient_credits"), halt: "insufficient_credits" };
+    const { reason, code, text } = await readError(res);
+    if (res.status === 402 || NO_CREDIT.test(code ?? "") || NO_CREDIT.test(text)) {
+      return { outcomes: all("released", `insufficient_credits:${reason}`), halt: "insufficient_credits" };
     }
-    // A 4xx for the whole request (malformed body, unknown endpoint): nothing
-    // was accepted. Final, so a broken request cannot loop forever.
-    return { outcomes: all("rejected", `http_${res.status}${text ? `:${scrubError(text)}` : ""}`), halt: null };
+    // Any other 4xx for the whole request: nothing was accepted, and the
+    // reason is not one DTM understands. A person decides (requeue or mark
+    // failed); it is neither retried forever nor silently failed, and the
+    // worker stops so the rest of the queue is not swept into review too.
+    return { outcomes: all("needs_review", reason), halt: "provider_rejected" };
   }
 
   let body: unknown;
@@ -137,12 +157,12 @@ export async function submitBatch(
     const error = r.error === undefined || r.error === null ? "" : String(r.error).trim();
     if (id && !error) return { id: m.dispatchId, outcome: "submitted", provider_message_id: id.slice(0, 100) };
     // Both an id and an error: it may have been accepted. Look it up.
-    if (id && error) return { id: m.dispatchId, outcome: "unknown", error: `ambiguous:${scrubError(error)}` };
+    if (id && error) return { id: m.dispatchId, outcome: "unknown", error: "ambiguous_provider_response" };
     if (error && NO_CREDIT.test(error)) {
       noCredit = true;
-      return { id: m.dispatchId, outcome: "released", error: "insufficient_credits" };
+      return { id: m.dispatchId, outcome: "released", error: "insufficient_credits:message" };
     }
-    if (error) return { id: m.dispatchId, outcome: "rejected", error: scrubError(error) };
+    if (error) return { id: m.dispatchId, outcome: "rejected", error: "provider_rejected" };
     return { id: m.dispatchId, outcome: "unknown", error: "no_message_id" };
   });
   return { outcomes, halt: noCredit ? "insufficient_credits" : null };

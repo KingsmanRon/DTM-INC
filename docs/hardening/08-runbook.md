@@ -16,7 +16,7 @@ reference for the individual steps.
 | 0 | Read-only baseline (§2) and migration probe (`11-schema-reconciliation.md` Phase 1) | n/a |
 | 1 | Record the newest Supabase backup (PITR only if the add-on is on) and take logical dumps (Phase 0) | n/a |
 | 1a | Prove the baseline with the inspection package, repair the migration history (Phases 2 and 4; rehearsed on synthetic data) | `migration repair --remote --status reverted` |
-| 1b | Install and qualify `pg_cron` and `pg_net` (Phase 5) | Drop the extensions |
+| 1b | Qualify the separate scheduler (section 5) | Disable the communications job |
 | 2 | Apply the six pending migrations (§3, Phase 6) | Additive. See §8 |
 | 3 | Set environment variables (§6) and deploy the app | Redeploy the previous build |
 | 4 | Smoke test with SMS off (§7) | n/a |
@@ -35,7 +35,7 @@ select version from supabase_migrations.schema_migrations order by version desc 
 select status, count(*) from public.access_referral_inbox group by status;
 select id_type, count(*) from public.patients where status = 'active' group by id_type;
 select count(*) from public.appointments where starts_at > now();
-select extname from pg_extension where extname in ('pg_cron', 'pg_net', 'supabase_vault');
+select extname from pg_extension where extname in ('pg_cron', 'http', 'supabase_vault');
 ```
 
 After the migrations, also check:
@@ -93,29 +93,9 @@ Delivery reports: in Zoom Connect, set the callback URL to
 callback was accepted (finding N2). If it was not, leave it: polling still
 settles every message.
 
-## 5. Schedule the communications tick (every 5 minutes)
+## 5. Schedule the communications tick
 
-Reminders, birthdays and reconciliation need a frequent tick. The Vercel cron
-(`vercel.json`, daily at 06:15 UTC) is only a fallback.
-
-Qualified locally and documented with the exact production commands,
-monitoring query and watchdog alert in `docs/release/worker/README.md`. Add
-the secret through the dashboard's Vault page rather than `vault.create_secret`
-in the SQL editor, so its value never appears in query text.
-
-```sql
-select vault.create_secret('<CRON_SECRET value>', 'dtm_cron_secret');
-select cron.schedule('dtm-communications-tick', '*/5 * * * *', $$
-  select net.http_post(
-    url := 'https://<site>/api/v1/internal/communications/tick',
-    headers := jsonb_build_object('Authorization', 'Bearer ' ||
-      (select decrypted_secret from vault.decrypted_secrets where name = 'dtm_cron_secret')),
-    timeout_milliseconds := 55000);
-$$);
-```
-
-Ticks are idempotent: claims are atomic and every message has a dedupe key, so
-overlapping or repeated calls never send twice.
+Follow [the communications runbook](../release/worker/README.md) for the secure five-minute scheduler, independent alerts and rollback.
 
 ## 6. Environment variables
 

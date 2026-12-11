@@ -1,82 +1,55 @@
-# Five-minute communications worker (pg_cron + pg_net)
+# DTM communications operations
 
-**Status: Verified locally; awaiting production installation (gate G5) and
-the owner's approval.** Production does not have `pg_cron` or `pg_net`
-installed (8 December inspection; refresh with inspection q02).
+## Production baseline, 11 December 2026
 
-The Vercel cron in `vercel.json` (daily, 06:15 UTC) stays as a fallback only.
-Same-day reminders and closure campaigns need the five-minute tick.
+The DTM Vercel team uses Hobby. Production commit 5847679 has four active legacy jobs. Communications requests 06:15 UTC daily (08:15 SAST). Hobby schedules have hour-level precision. The route excludes browser-session middleware and the custom domain accepts requests. Both missing and invalid authorisation returned 401. Vercel exposes one hour of runtime history on this team. Supabase gateway logs show the first full worker sequence in the inspected 07:00–09:23 SAST window at 09:10, followed by calls at 09:14, 09:19 and 09:20. Those logs cannot identify the caller. The Vercel dashboard had no invocation metric for the legacy job. A manual Vercel run at 09:19 SAST left the original one-recipient campaign queued with `insufficient_credits`, no provider ID and no recorded actual charge. Released claims decrement the attempts counter.
 
-## What was qualified
+Supabase contained zero active cron jobs at inspection. Both application roles could read the pg_net request queue. The only other routine found referencing net.http was the managed grant helper. A rolled-back rehearsal on the managed production engine created the disabled job and confirmed both application roles lacked access to the private HTTP schema. No job persisted. Inventory found no cron consumers, webhook triggers, external SQL dependencies or deployed Edge Functions using pg_net. Review external clients before removing it separately with RESTRICT. Keep real authentication headers out of that queue.
 
-`scripts/release/qualify-worker.sh` ran against the production build of the
-app (`next start`) on the local Supabase stack. That stack uses the
-supabase/postgres 17.12 image, `pg_cron` 1.6.4 and `pg_net` 0.20.4. Evidence:
-`evidence/qualify-worker.log`.
+## Five-minute scheduler
 
-| Requirement | Result |
-| --- | --- |
-| Availability | Both extensions ship with the Supabase Postgres image. `cron.database_name` = `postgres`. Production availability is shown by inspection q02 (`default_version` non-null). |
-| Authenticated call | No secret: 401. Wrong secret: 401. Bearer secret read from Vault at run time: 200 `ok: true`. |
-| Secret storage | Vault secret `dtm_cron_secret`. The job text references it by name and does not contain it. `anon` and `authenticated` cannot read `vault.decrypted_secrets`. |
-| Schedule | The production job definition, run every minute for the test: 2 of 2 cron runs succeeded, with 2 tick responses of 200 `ok: true`. |
-| Overlap | 5 ticks fired at the same instant: 5 of 5 returned 200 `ok: true`. Double sends are prevented in the database, not by the scheduler. Claims are atomic, every message has a dedupe key, and claims lease for 120 s. Qualified in pgTAP: `patient_communications`, `sms_campaign_stress`. |
-| Time limits | pg_net timeout is 55 s. The route's `maxDuration` is 60 s. The tick budget is 45 s, and new provider batches start only while more than 20 s remain. A call that outlives its timeout is recorded with `timed_out = true` and an error message; nothing hangs. |
-| Failed-worker recovery | A tick killed mid-run leaves at most one claimed batch. Its lease expires and the message is reconciled by provider reference, never resent blindly (`record_sms_reconcile`, pgTAP). The next tick runs normally. pg_cron does not depend on the previous run, because `net.http_post` is asynchronous. |
-| Monitoring | `monitoring.sql` shows the last successful tick, ok, errored and failed calls in the last hour, failed cron runs, whether the job is active, due messages waiting, the oldest due message, and messages needing review. |
-| Alerting | `watchdog.sql` e-mails the practice through the approved Resend account when no tick has succeeded for 20 minutes. Run every two hours, it sends at most 12 a day. It contains no patient data. Locally it sent nothing while healthy and exactly one alert after ticks stopped. |
-| Suspend and resume | `cron.alter_job(..., active := false)` stopped runs for a full minute with no runs. `active := true` resumed them. The definition is kept. |
-| Removal | `cron.unschedule` leaves no `dtm-%` jobs. |
-| Completion within the window | Campaign batches are 100 messages, one provider call each. 1,700 recipients make 17 calls. One tick sends for at least 25 s, so the campaign finishes in one tick if a Zoom Connect bulk call takes 1.5 s or less, and in about 4 ticks (20 minutes) at 5 s. Database-side claiming of 1,700 messages was qualified in `sms_campaign_stress`. **Zoom Connect's real bulk latency: awaiting external qualification** (`../05-zoom-connect-qualification.md`, step 6). |
-
-Not covered locally: TLS to the real Vercel host, Vercel's real cold-start
-time, and Supabase's outbound network. These are checked at gate G5 with the
-401 call below before any authenticated job is scheduled.
-
-## Production commands (gate G5, after approval)
-
-1. Install from the dashboard: Database → Extensions → `pg_cron`, then `pg_net`.
-2. Add the secrets in the dashboard (Project Settings → Vault → Add new
-   secret), not in the SQL editor, so their values never enter query text:
-   - `dtm_cron_secret`: the Vercel production `CRON_SECRET`;
-   - `dtm_alert_api_key`: a Resend API key restricted to sending.
-3. Prove reachability and that the route is closed. Expect 401:
-   ```sql
-   select net.http_post(url := 'https://<production host>/api/v1/internal/communications/tick', body := '{}'::jsonb, timeout_milliseconds := 55000);
-   select status_code, timed_out, error_msg from net._http_response order by id desc limit 1;
-   ```
-4. Schedule the tick:
-   ```sql
-   select cron.schedule('dtm-communications-tick', '*/5 * * * *', $job$
-     select net.http_post(
-       url := 'https://<production host>/api/v1/internal/communications/tick',
-       headers := jsonb_build_object('Authorization', 'Bearer ' ||
-         (select decrypted_secret from vault.decrypted_secrets where name = 'dtm_cron_secret')),
-       body := '{}'::jsonb,
-       timeout_milliseconds := 55000);
-   $job$);
-   ```
-5. After 10 minutes, run `monitoring.sql`. Expect `last_successful_tick`
-   within 5 minutes and `failed_calls_last_hour` equal to 1 (the 401 from
-   step 3).
-6. Schedule the watchdog, with `<OWNER_ALERT_ADDRESS>` replaced:
-   ```sql
-   select cron.schedule('dtm-worker-watchdog', '17 */2 * * *', $job$ <contents of watchdog.sql> $job$);
-   ```
-
-With SMS switched off (gate G6 closed), a successful tick sends nothing. It only
-expires queued items whose send window has closed.
-
-## Suspend, resume, roll back
+1. Provision the same production CRON_SECRET in Supabase Vault's secret-entry form under `dtm_cron_secret`. If its original value is unavailable, coordinate a rotation with every Vercel job that shares it. Never paste values into queries, logs or tickets.
+2. Apply the telemetry migration and deploy compatible code in the qualification environment. Test the private synchronous HTTP extension and its schema grants. In production apply the approved migration before the compatible application. Existing scheduled sends should be isolated to the authorised test recipients during acceptance.
+3. Run `install-scheduler.sql` with database administrative access. It creates a disabled job and a private synchronous HTTP client. The target is fixed and TLS verification is enabled. The only scheduled SQL is `select dtm_scheduler.tick()`. No request is written to pg_net. Check `pg_extension.extnamespace` and deny schema access to anon/authenticated. Verify Vault entries by name only.
+4. Verify the approved test's send window, provider balance, automation settings and pending audience. Enable the job using the following statement. Keep the Vercel daily fallback on Hobby and retain both audit jobs and the document backup job.
 
 ```sql
-select cron.alter_job(jobid, active := false) from cron.job where jobname like 'dtm-%';  -- suspend
-select cron.alter_job(jobid, active := true)  from cron.job where jobname like 'dtm-%';  -- resume
-select cron.unschedule(jobname) from cron.job where jobname like 'dtm-%';               -- remove
+select cron.alter_job(jobid, active := true)
+from cron.job where jobname = 'dtm-communications-tick' and command = 'select dtm_scheduler.tick()';
 ```
 
-Suspend the watchdog with the tick, or it will alert. To stop **sending**,
-use the SMS switch in `/messages`, not the scheduler: queued messages then
-wait, and the tick keeps settling delivery reports. Dropping the extensions
-(`drop extension pg_net; drop extension pg_cron;`) is the full rollback. It
-touches no application table.
+Check cron.job_run_details alongside monitoring.sql. Match three distinct automatic start times to successful app runs, spaced five minutes apart. A manual tick does not count. Verify provider acceptance, final delivery, actual cost and exactly one dispatch for the original campaign. Schedule a new, consented practice-owned test number through DTM and measure scheduled-to-submitted latency. If the original window closes, preserve its terminal state and investigate with the doctor. Never resubmit an uncertain outcome. Exercise bulk only with synthetic fixtures and the fake provider.
+
+## Independent alerts
+
+Configure the practice monitoring system to scrape the read-only metrics route every minute. Provision a dedicated high-entropy COMMUNICATIONS_MONITOR_SECRET in Vercel and mount its value as a secret file in the monitoring service. The response exposes aggregate numbers only. Install alerts.yml as a Prometheus rule file and load the following scrape configuration:
+
+```yaml
+scrape_configs:
+  - job_name: dtm-communications
+    scrape_interval: 1m
+    scrape_timeout: 25s
+    scheme: https
+    metrics_path: /api/v1/internal/communications/metrics
+    authorization:
+      credentials_file: /run/secrets/dtm_communications_monitor
+    static_configs:
+      - targets: [dtmhealth.co.za]
+```
+
+Add a child route under the existing Alertmanager route, using the agreed operational receiver. Group per alert condition and repeat at most once every four hours during an uninterrupted incident:
+
+```yaml
+- matchers: ['service="dtm-communications"']
+  receiver: dtm-operations
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 4h
+```
+
+Test the receiver with synthetic conditions, including a stopped worker and unreachable metrics route. Confirm one initial notification, cooldown and recovery. Never attach request headers, recipients or provider response bodies.
+
+## Rollback
+
+Disable only the communications schedule with `cron.alter_job(jobid, active := false)` for the named job. If dispatch must also stop, the doctor can use the SMS switch. Retain telemetry and the existing outbox. Restore the previous Vercel deployment when required. Reconcile provider-accepted and uncertain claims before resuming. Keep alerting active during rollback.

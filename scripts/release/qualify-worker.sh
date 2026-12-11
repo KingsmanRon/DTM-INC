@@ -1,129 +1,78 @@
 #!/usr/bin/env bash
-# Qualifies the five-minute communications worker path on the local stack:
-# pg_cron schedules, pg_net calls the deployed tick route over HTTP with the
-# bearer secret read from Vault, and the database records every outcome.
-#
-# Needs: the local Supabase stack, the app running (`next start -H 0.0.0.0`)
-# with CRON_SECRET from .env.local. Uses no production system and sends no SMS
-# (SMS is off and no Zoom Connect credentials exist locally).
-#
-# Evidence: docs/release/worker/evidence/qualify-worker.log
+# Isolated CI database and HTTP fixture. The production URL is replaced
+# before the scheduler is installed. No provider or live secret is used.
 set -euo pipefail
-
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-cd "$ROOT"
-EV="$ROOT/docs/release/worker/evidence"; mkdir -p "$EV"
-DB=${REHEARSAL_DB_CONTAINER:-supabase_db_dtm-inc}
-# The app as seen from inside the database container (docker network gateway).
-GW=$(docker network inspect "$(docker inspect "$DB" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')" -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
-APP="http://$GW:3000"
-TICK="$APP/api/v1/internal/communications/tick"
-SECRET=$(grep '^CRON_SECRET=' .env.local | cut -d= -f2-)
-
-psqlq() { docker exec -i "$DB" psql -U postgres -X -v ON_ERROR_STOP=1 -At -F $'\t' "$@"; }
-step() { echo; echo "== $(date -u +%H:%M:%S) $*"; }
-wait_until_next_minute() { sleep $(( 62 - $(date +%-S) )); }
-# Waits for a pg_net request to finish and prints status, timed_out, error and the start of the body.
-response() {
-  for _ in $(seq 1 30); do
-    out=$(psqlq -c "select coalesce(status_code::text, '-'), coalesce(timed_out::text, '-'), coalesce(error_msg, '-'), left(coalesce(content, ''), 60) from net._http_response where id = $1")
-    [ -n "$out" ] && { echo "$out"; return; }
-    sleep 1
-  done
-  echo "no response recorded"
-}
-
-# A slow endpoint for the timeout case and a capture endpoint standing in for
-# the alert e-mail API. Both run on this machine only.
+cd "$(dirname "$0")/../.."
+db=supabase_db_dtm-inc
+sql() { docker exec -i "$db" psql -U postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
+network=$(docker inspect "$db" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}')
+gateway=$(docker network inspect "$network" -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+[[ "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+fixture=$(mktemp -d)
 node -e '
-const http = require("http");
-http.createServer((req, res) => {
-  let body = ""; req.on("data", (c) => (body += c));
-  req.on("end", () => {
-    if (req.url === "/slow") return setTimeout(() => res.end("late"), 10000);
-    require("fs").appendFileSync(process.argv[1], JSON.stringify({ url: req.url, auth: req.headers.authorization ? "Bearer <redacted>" : null, body: JSON.parse(body || "{}") }) + "\n");
-    res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ id: "captured" }));
-  });
-}).listen(3999, "0.0.0.0");' "$EV/alert-capture.jsonl" &
-STUB=$!
-trap 'kill $STUB 2>/dev/null || true; psqlq -q -c "select cron.unschedule(jobname) from cron.job where jobname like '"'"'dtm-%'"'"'" >/dev/null 2>&1 || true' EXIT
-rm -f "$EV/alert-capture.jsonl"
+  const http = require("node:http");
+  http.createServer((req,res) => {
+    const ok = req.url === "/tick" && req.headers.authorization === "Bearer test-fixture-only";
+    res.writeHead(ok ? 200 : 401, {"Content-Type":"application/json"});
+    res.end(JSON.stringify({ok}));
+  }).listen(3999,"0.0.0.0");
+' &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+# Wait for the fixture to listen before making the first database call.
+curl --silent --show-error --retry 5 --retry-connrefused --output /dev/null http://127.0.0.1:3999/tick
+sql -c 'create extension if not exists pg_cron'
+sed "s|https://dtmhealth.co.za/api/v1/internal/communications/tick|http://$gateway:3999/tick|" \
+  docs/release/worker/install-scheduler.sql > "$fixture/install.sql"
+! grep -Fq 'https://dtmhealth.co.za' "$fixture/install.sql" || exit 1
+sql < "$fixture/install.sql"
+[[ $(sql -c "select count(*) from cron.job where jobname='dtm-communications-tick' and not active") == 1 ]]
+[[ $(sql -c "select has_schema_privilege('anon','dtm_scheduler','USAGE') or has_schema_privilege('authenticated','dtm_scheduler','USAGE')") == f ]]
+if sql -c 'select dtm_scheduler.tick()' >/dev/null 2>&1; then exit 1; fi
+sql -c "select vault.create_secret('test-fixture-only','dtm_cron_secret')" >/dev/null
+sql -c 'select dtm_scheduler.tick()'
+sql -c "select cron.schedule('dtm-fixture-run','2 seconds','select dtm_scheduler.tick()')" >/dev/null
+for _ in {1..45}; do
+  runs=$(sql -c "select count(*) from cron.job_run_details r join cron.job j using(jobid) where j.jobname='dtm-fixture-run' and r.status='succeeded'")
+  if ((runs >= 3)); then break; fi
+  sleep 1
+done
+((runs >= 3))
+sql -c "select cron.unschedule('dtm-fixture-run')" >/dev/null
+echo 'Private HTTP transport passed three automatic synthetic runs.'
 
-exec > >(tee "$EV/qualify-worker.log") 2>&1
-echo "DTM worker qualification $(date -u +%FT%TZ) on $(git rev-parse --short HEAD); app at $APP"
+# Two independent database connections contend for one synthetic dispatch.
+sql <<'SQL'
+update public.messaging_settings set sms_enabled=true, daily_credit_limit=100, monthly_credit_limit=100 where id=1;
+insert into public.sms_dispatches(purpose,dedupe_key,recipient_e164,country,body,segments,estimated_credits,status)
+values('appointment_cancellation','ci-concurrent-claim','+27820000001','ZA','Fixture',1,1,'queued');
+SQL
+claim="select count(id) from public.claim_sms_dispatches(1,120)"
+sql -c "begin; $claim; select pg_sleep(1); commit" > "$fixture/a" &
+first=$!
+sql -c "$claim" > "$fixture/b" &
+second=$!
+wait "$first"; wait "$second"
+[[ $(cat "$fixture/a" "$fixture/b" | sort | tr -d '\n') == 01 ]]
+[[ $(sql -c "select attempts from public.sms_dispatches where dedupe_key='ci-concurrent-claim' and status='claimed'") == 1 ]]
+echo 'Concurrent workers claimed the fixture exactly once.'
 
-step "1. Extensions available and installed (production: install only at gate G5, with approval)"
-psqlq -c "select name, default_version from pg_available_extensions where name in ('pg_cron', 'pg_net') order by 1"
-psqlq -q -c "create extension if not exists pg_cron" -c "create extension if not exists pg_net"
-psqlq -c "select extname, extversion from pg_extension where extname in ('pg_cron', 'pg_net', 'supabase_vault') order by 1"
-psqlq -c "show cron.database_name" -c "select 'pg_net ttl', current_setting('pg_net.ttl', true)"
+# The production runbook queries must parse and pass on the installed fixture.
+sql < docs/release/worker/preflight.sql > "$fixture/preflight.out"
+sql < docs/release/worker/verify-production.sql > "$fixture/verify.out"
+awk -F'|' 'NF==2 {print "  " $0}' "$fixture/verify.out"
+if awk -F'|' 'NF==2 && $1!="job active" && $2!="t" {bad=1} END {exit !bad}' "$fixture/verify.out"; then exit 1; fi
+grep -qx 'job active|f' "$fixture/verify.out"
+sql < docs/release/worker/scheduler-runs.sql >/dev/null
+awk -F'|' '{print "  " $0}' "$fixture/preflight.out" | grep -v 'open dispatch'
+[[ $(awk -F'|' 'NF==2' "$fixture/verify.out" | wc -l) -ge 15 ]]
+echo 'Production verification queries passed on the fixture.'
 
-step "2. Secret stored in Vault, never in the job text"
-psqlq -q -c "delete from vault.secrets where name in ('dtm_cron_secret', 'dtm_alert_api_key')"
-psqlq -q -c "select vault.create_secret('$SECRET', 'dtm_cron_secret', 'Bearer secret for the communications tick')" >/dev/null
-psqlq -q -c "select vault.create_secret('local-alert-key', 'dtm_alert_api_key', 'Alert e-mail API key')" >/dev/null
-psqlq -c "select name, length(decrypted_secret) > 20 as stored from vault.decrypted_secrets where name = 'dtm_cron_secret'"
-psqlq -c "select 'roles other than postgres/service_role that can read decrypted secrets', count(*) from pg_roles r where r.rolname in ('anon', 'authenticated') and has_table_privilege(r.rolname, 'vault.decrypted_secrets', 'SELECT')"
-
-step "3. Authenticated HTTPS call shape: refused without the secret, accepted with it"
-id=$(psqlq -c "select net.http_post(url := '$TICK', body := '{}'::jsonb, timeout_milliseconds := 55000)")
-echo "   without secret: $(response "$id")"
-id=$(psqlq -c "select net.http_post(url := '$TICK', headers := jsonb_build_object('Authorization', 'Bearer wrong'), body := '{}'::jsonb, timeout_milliseconds := 55000)")
-echo "   wrong secret:   $(response "$id")"
-id=$(psqlq -c "select net.http_post(url := '$TICK', headers := jsonb_build_object('Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'dtm_cron_secret')), body := '{}'::jsonb, timeout_milliseconds := 55000)")
-echo "   Vault secret:   $(response "$id")"
-
-step "4. The production job definition, scheduled every minute here (every five in production)"
-JOB_SQL="select net.http_post(
-    url := '$TICK',
-    headers := jsonb_build_object('Authorization', 'Bearer ' ||
-      (select decrypted_secret from vault.decrypted_secrets where name = 'dtm_cron_secret')),
-    body := '{}'::jsonb,
-    timeout_milliseconds := 55000);"
-psqlq -c "select cron.schedule('dtm-communications-tick', '* * * * *', \$job\$$JOB_SQL\$job\$)"
-psqlq -c "select jobname, schedule, active, position('Bearer ' in command) > 0 as reads_secret_at_run_time, position('$SECRET' in command) = 0 as secret_not_in_job_text from cron.job where jobname = 'dtm-communications-tick'"
-before=$(psqlq -c "select coalesce(max(id), 0) from net._http_response")
-wait_until_next_minute; wait_until_next_minute; sleep 5
-psqlq -c "select 'cron runs', status, count(*) from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'dtm-communications-tick') group by status"
-psqlq -c "select 'tick responses since scheduling', status_code, (content like '{\"ok\":true%') as ok, count(*) from net._http_response where id > $before group by 2, 3"
-
-step "5. Overlap: five ticks at the same instant (claims are atomic; each run completes)"
-before=$(psqlq -c "select coalesce(max(id), 0) from net._http_response")
-psqlq -q -c "select net.http_post(url := '$TICK', headers := jsonb_build_object('Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'dtm_cron_secret')), body := '{}'::jsonb, timeout_milliseconds := 55000) from generate_series(1, 5)" >/dev/null
-sleep 8
-psqlq -c "select 'concurrent tick responses', status_code, (content like '{\"ok\":true%') as ok, count(*) from net._http_response where id > $before group by 2, 3"
-
-step "6. Time limit: a call that outlives its timeout is recorded as a failure, not left hanging"
-id=$(psqlq -c "select net.http_get(url := 'http://$GW:3999/slow', timeout_milliseconds := 3000)")
-sleep 5; echo "   slow endpoint, 3 s timeout: $(response "$id")"
-
-step "7. Suspend and resume without losing the job definition"
-psqlq -q -c "select cron.alter_job((select jobid from cron.job where jobname = 'dtm-communications-tick'), active := false)"
-n0=$(psqlq -c "select count(*) from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'dtm-communications-tick')")
-wait_until_next_minute; sleep 5
-n1=$(psqlq -c "select count(*) from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'dtm-communications-tick')")
-echo "   suspended for a full minute: runs before $n0, after $n1"
-psqlq -q -c "select cron.alter_job((select jobid from cron.job where jobname = 'dtm-communications-tick'), active := true)"
-wait_until_next_minute; sleep 5
-n2=$(psqlq -c "select count(*) from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'dtm-communications-tick')")
-echo "   resumed: runs now $n2"
-
-step "8. Monitoring query (the health check in the runbook)"
-psqlq -f - < docs/release/worker/monitoring.sql
-
-step "9. Watchdog alert: fires when no successful tick in 20 minutes (capture endpoint in place of the e-mail API)"
-WATCHDOG=$(sed -e "s|https://api.resend.com/emails|http://$GW:3999/emails|" docs/release/worker/watchdog.sql)
-# Healthy: a successful tick exists, so the watchdog sends nothing.
-psqlq -q -c "$WATCHDOG" >/dev/null
-sleep 3; echo "   healthy, alerts captured: $( [ -f "$EV/alert-capture.jsonl" ] && wc -l < "$EV/alert-capture.jsonl" || echo 0)"
-# Unhealthy: stop the tick and age out the responses (local database only).
-psqlq -q -c "select cron.alter_job((select jobid from cron.job where jobname = 'dtm-communications-tick'), active := false)" \
-         -c "update net._http_response set created = created - interval '1 hour'"
-psqlq -q -c "$WATCHDOG" >/dev/null
-sleep 3; echo "   no tick for 20 minutes, alerts captured: $(wc -l < "$EV/alert-capture.jsonl")"
-head -1 "$EV/alert-capture.jsonl"
-
-step "10. Remove the jobs (the production rollback for gate G5)"
-psqlq -c "select cron.unschedule(jobname) from cron.job where jobname like 'dtm-%'"
-psqlq -c "select 'dtm jobs left', count(*) from cron.job where jobname like 'dtm-%'"
-echo; echo "Worker qualification complete."
+# The paste-ready production file must match the migration and installer.
+cp docs/release/worker/apply-production.sql "$fixture/apply.committed"
+bash scripts/release/build-apply-production.sh
+cmp -s "$fixture/apply.committed" docs/release/worker/apply-production.sql
+echo 'apply-production.sql matches the reviewed migration and installer.'
+sql -c "insert into supabase_migrations.schema_migrations(version, name) values ('20261211093000', 'communication_worker_health') on conflict (version) do nothing"
+[[ $(sql -c "select count(*) from supabase_migrations.schema_migrations where version='20261211093000'") == 1 ]]
+echo 'Migration-history row shape accepted.'
