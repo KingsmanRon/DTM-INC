@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { offsetDateTime } from "@/lib/validation/datetime";
 import { parseMobile } from "@/lib/notify/phone";
-import { isLocalDate } from "@/lib/booking/slots";
+import { daysBetween, isLocalDate, localDateOf } from "@/lib/booking/slots";
 
 const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(60);
 const localDate = z.string().refine(isLocalDate, "Use a date like 2026-12-08.");
@@ -81,16 +81,35 @@ const uuid = z.string().uuid();
 // Campaign = resolve -> preview -> create (draft snapshot) -> doctor approves.
 export const CampaignPayload = z
   .object({
-    audience: z.enum(["appointments_on_date", "appointments_in_closure", "active_patients", "selected_numbers", "registered_patients"]),
+    audience: z.enum(["appointments_on_date", "appointments_in_closure", "active_patients", "selected_numbers", "registered_patients", "registered_between"]),
     patientIds: z.array(uuid).min(1).max(50).refine(ids => new Set(ids).size === ids.length, "Choose each patient once.").optional(),
     date: localDate.optional(),
     closureId: uuid.optional(),
     numbers: z.string().max(4_000).optional(),
+    registeredFrom: localDate.optional(),
+    registeredTo: localDate.optional(),
     message: z.string().trim().min(1, "Write a message.").max(918, "Keep the message under 918 characters (6 SMS parts)."),
     dryRun: z.boolean(),
   })
   .refine(v => v.audience !== "registered_patients" || !/\{(?!first_name\})[^{}]+\}/.test(v.message), {
     message: "Only {first_name} is available for registered patients.", path: ["message"],
+  })
+  .refine(v => v.audience !== "registered_between" || !/\{(?!first_name\})[^{}]+\}/.test(v.message), {
+    message: "Only {first_name} is available for this audience.", path: ["message"],
+  })
+  .refine(v => v.audience === "registered_between"
+    ? !!v.registeredFrom && !!v.registeredTo
+    : v.registeredFrom === undefined && v.registeredTo === undefined, {
+    message: "Choose the first and last registration dates.", path: ["registeredFrom"],
+  })
+  .refine(v => !v.registeredFrom || !v.registeredTo || v.registeredFrom <= v.registeredTo, {
+    message: "The last date is before the first date.", path: ["registeredTo"],
+  })
+  .refine(v => !v.registeredTo || v.registeredTo <= localDateOf(new Date()), {
+    message: "Registration dates cannot be in the future.", path: ["registeredTo"],
+  })
+  .refine(v => !v.registeredFrom || !v.registeredTo || daysBetween(v.registeredFrom, v.registeredTo) <= 366, {
+    message: "Choose a range of at most one year.", path: ["registeredFrom"],
   })
   .refine(v => (v.audience === "registered_patients") === !!v.patientIds, { message: "Choose between one and 50 patients.", path: ["patientIds"] })
   .refine((v) => v.audience !== "appointments_on_date" || !!v.date, { message: "Choose a date.", path: ["date"] })

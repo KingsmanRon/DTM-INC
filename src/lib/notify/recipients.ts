@@ -109,6 +109,7 @@ export function buildRecipients(
 export type Audience =
   | { audience: "registered_patients"; patientIds: string[] }
   | { audience: "active_patients" }
+  | { audience: "registered_between"; from: string; to: string }
   | { audience: "appointments_on_date"; date: string }
   | { audience: "appointments_in_closure"; closureId: string }
   | { audience: "selected_numbers"; numbers: string };
@@ -190,11 +191,17 @@ export async function loadAudience(
     }));
     return { rows, params: {} };
   }
-  if (input.audience === "active_patients") {
+  if (input.audience === "active_patients" || input.audience === "registered_between") {
+    // Registration windows are practice-local days, inclusive at both ends.
+    const window = input.audience === "registered_between"
+      ? { p_from: localInstant(input.from, 0).toISOString(), p_to: localInstant(addDays(input.to, 1), 0).toISOString() }
+      : null;
     const rows: CandidateRow[] = [];
     let after: string | null = null;
     for (;;) {
-      const { data, error } = await admin.rpc("announcement_recipients", { p_after: after, p_limit: 1000 });
+      const { data, error } = window
+        ? await admin.rpc("registration_window_recipients", { ...window, p_after: after, p_limit: 1000 })
+        : await admin.rpc("announcement_recipients", { p_after: after, p_limit: 1000 });
       if (error) throw new Error(`patients_unavailable: ${error.code}`);
       const page = (data ?? []) as { patient_id: string; first_names: string; phone: string; sms_announcements: boolean }[];
       for (const p of page) {
@@ -203,7 +210,7 @@ export async function loadAudience(
       if (page.length < 1000) break;
       after = page[page.length - 1]!.patient_id;
     }
-    return { rows, params: {} };
+    return { rows, params: input.audience === "registered_between" ? { registered_from: input.from, registered_to: input.to } : {} };
   }
   if (input.audience === "appointments_on_date") {
     const rows = await appointmentRows(
