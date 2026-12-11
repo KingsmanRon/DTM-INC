@@ -34,4 +34,6 @@ union all select 'app roles lack dtm_scheduler USAGE', not (has_schema_privilege
 union all select 'tick not callable by app roles', not (has_function_privilege('anon','dtm_scheduler.tick()','execute')
   or has_function_privilege('authenticated','dtm_scheduler.tick()','execute'))
 union all select 'vault entry named dtm_cron_secret', exists(select 1 from vault.secrets where name='dtm_cron_secret')
+union all select 'queue health runs as owner', prosecdef from pg_proc where oid='public.communication_queue_health()'::regprocedure
+union all select 'settle lookup runs as owner', prosecdef from pg_proc where oid='public.settle_sms_lookup(uuid,integer,boolean,text,text,numeric)'::regprocedure
 union all select 'job active', coalesce((select active from cron.job where jobname='dtm-communications-tick'), false);

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(23);
 select ok(not has_table_privilege('anon','public.communication_worker_runs','select'),'anonymous cannot read runs');
 select ok(not has_table_privilege('authenticated','public.communication_worker_runs','insert'),'staff cannot forge a heartbeat');
 select ok(not has_function_privilege('authenticated','public.communication_worker_health()','execute'),'health RPC is private');
@@ -38,5 +38,20 @@ select is((select count(*)::int from public.claim_sms_dispatches(10,120) where i
 insert into public.communication_worker_runs(id) values ('00000000-0000-4000-8000-000000000006');
 select public.finish_communication_worker_run('00000000-0000-4000-8000-000000000006',false,2,0,1,1,'provider_rejected');
 select is((select halt_reason from public.communication_worker_runs where id='00000000-0000-4000-8000-000000000006'),'provider_rejected','provider rejection is a recordable halt');
+-- Production's service_role cannot read appointments; the worker must still
+-- record its outcome and settle lookups as service_role.
+revoke select on public.appointments from service_role;
+insert into public.communication_worker_runs(id) values ('00000000-0000-4000-8000-000000000007');
+set local role service_role;
+select lives_ok($$select public.finish_communication_worker_run('00000000-0000-4000-8000-000000000007',true,0,0,0,0,null)$$,
+  'service_role records a run without reading appointments directly');
+select ok((select last_success is not null from public.communication_worker_health()),'health readable as service_role');
+reset role;
+insert into public.sms_dispatches(id,purpose,dedupe_key,recipient_e164,country,body,segments,estimated_credits,status,next_check_at)
+values ('00000000-0000-4000-8000-000000000008','appointment_cancellation','ci-settle-service','+27820000005','ZA','Fixture',1,1,'unknown',now());
+set local role service_role;
+select lives_ok($$select public.settle_sms_lookup('00000000-0000-4000-8000-000000000008',0,false,null,null,null)$$,
+  'service_role settles an uncertain send');
+reset role;
 select * from finish();
 rollback;

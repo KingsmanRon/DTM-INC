@@ -19,7 +19,10 @@ async function handle(req: NextRequest) {
   try {
     const admin = getSupabaseAdmin();
     const { data: run, error } = await admin.from("communication_worker_runs").insert({}).select("id").single();
-    if (error || !run) return jsonError(503, "worker_telemetry_unavailable");
+    if (error || !run) {
+      console.error("[communications] worker run start failed", { code: error?.code ?? null });
+      return jsonError(503, "worker_telemetry_unavailable");
+    }
 
     let report: TickReport | undefined;
     try {
@@ -31,7 +34,11 @@ async function handle(req: NextRequest) {
         p_submitted: report?.submitted ?? 0, p_failed: (report?.rejected ?? 0) + (report?.needs_review ?? 0),
         p_released: report?.released ?? 0, p_halt: report?.halted ?? null,
       });
-      if (writeError) throw new Error("worker_telemetry_unavailable");
+      if (writeError) {
+        // Codes only: never request data. Dispatch has already happened.
+        console.error("[communications] worker run finish failed", { code: writeError.code ?? null });
+        throw new Error("worker_telemetry_unavailable");
+      }
     }
     const ok = report.errors.length === 0 && !report.halted;
     return jsonOk({ ...report, errors: report.errors.map(e => e.split(":")[0]), ok, ran_at: new Date().toISOString() },
