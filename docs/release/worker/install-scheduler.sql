@@ -42,7 +42,7 @@ begin
   exception when invalid_text_representation then null;
   end;
   raise exception 'DTM worker reported an unsuccessful execution';
-end $;
+end $$;
 revoke all on function dtm_scheduler.tick() from public,anon,authenticated,service_role;
 do $$
 declare job_id bigint;

@@ -49,3 +49,44 @@ tests:
         alertname: DtmCommunicationsManualReconciliation
         exp_alerts:
           - exp_labels: { service: dtm-communications }
+  - interval: 1m
+    input_series:
+      - series: dtm_communications_balance_unavailable
+        values: '0x5 1x5 0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DtmCommunicationsBalanceUnavailable
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: DtmCommunicationsBalanceUnavailable
+        exp_alerts:
+          - exp_labels: { service: dtm-communications }
+      - eval_time: 14m
+        alertname: DtmCommunicationsBalanceUnavailable
+        exp_alerts: []
+  # The scrape itself fails (wrong token, 401/503, DNS): up == 0.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="dtm-communications", instance="dtmhealth.co.za:443"}'
+        values: '1x5 0x5 1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DtmCommunicationsMonitorUnavailable
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: DtmCommunicationsMonitorUnavailable
+        exp_alerts:
+          - exp_labels: { service: dtm-communications, job: dtm-communications, instance: "dtmhealth.co.za:443" }
+      - eval_time: 14m
+        alertname: DtmCommunicationsMonitorUnavailable
+        exp_alerts: []
+  # The scrape job is missing or was deleted: no up series at all.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="other-job"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DtmCommunicationsMonitorUnavailable
+        exp_alerts:
+          - exp_labels: { service: dtm-communications, job: dtm-communications }
