@@ -1,5 +1,7 @@
 -- READ-ONLY checks after applying 20261211093000 and install-scheduler.sql.
--- Every row should read true; none selects a secret value.
+-- One result table (the SQL editor shows only the last result). Every row
+-- should read true; none selects a secret value. 'job active' is false until
+-- Step 5 and 'vault entry named dtm_cron_secret' until the Vault entry exists.
 
 -- Telemetry migration
 select 'runs table exists' as check, to_regclass('public.communication_worker_runs') is not null as ok
@@ -31,16 +33,5 @@ union all select 'app roles lack dtm_scheduler USAGE', not (has_schema_privilege
   or has_schema_privilege('authenticated','dtm_scheduler','USAGE'))
 union all select 'tick not callable by app roles', not (has_function_privilege('anon','dtm_scheduler.tick()','execute')
   or has_function_privilege('authenticated','dtm_scheduler.tick()','execute'))
-union all select 'vault entry named dtm_cron_secret', exists(select 1 from vault.secrets where name='dtm_cron_secret');
-
--- Job state (inactive until Step 5)
-select jobid, jobname, schedule, command, active from cron.job where jobname='dtm-communications-tick';
-
--- Step 5: automatic runs matched to worker runs (manual ticks are excluded by
--- requiring a cron.job_run_details row within 60 s of the worker run start).
-select r.start_time, r.end_time, r.status, w.started_at, w.ok, w.claimed, w.submitted, w.halt_reason
-from cron.job_run_details r join cron.job j using (jobid)
-left join lateral (select * from public.communication_worker_runs w
-  where w.started_at between r.start_time and r.start_time + interval '60 seconds'
-  order by w.started_at limit 1) w on true
-where j.jobname='dtm-communications-tick' order by r.start_time desc limit 10;
+union all select 'vault entry named dtm_cron_secret', exists(select 1 from vault.secrets where name='dtm_cron_secret')
+union all select 'job active', coalesce((select active from cron.job where jobname='dtm-communications-tick'), false);

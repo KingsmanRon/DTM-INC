@@ -61,7 +61,10 @@ echo 'Concurrent workers claimed the fixture exactly once.'
 sql < docs/release/worker/preflight.sql > "$fixture/preflight.out"
 sql < docs/release/worker/verify-production.sql > "$fixture/verify.out"
 awk -F'|' 'NF==2 {print "  " $0}' "$fixture/verify.out"
-if awk -F'|' 'NF==2 && $2!="t" {bad=1} END {exit !bad}' "$fixture/verify.out"; then exit 1; fi
+if awk -F'|' 'NF==2 && $1!="job active" && $2!="t" {bad=1} END {exit !bad}' "$fixture/verify.out"; then exit 1; fi
+grep -qx 'job active|f' "$fixture/verify.out"
+sql < docs/release/worker/scheduler-runs.sql >/dev/null
+awk -F'|' '{print "  " $0}' "$fixture/preflight.out" | grep -v 'open dispatch'
 [[ $(awk -F'|' 'NF==2' "$fixture/verify.out" | wc -l) -ge 15 ]]
 echo 'Production verification queries passed on the fixture.'
 
