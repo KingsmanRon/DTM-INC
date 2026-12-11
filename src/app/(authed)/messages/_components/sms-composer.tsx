@@ -6,7 +6,7 @@ import { MEDICAL_AID_NOTICE } from "@/lib/notify/medical-aid";
 import { PatientSelection, type Patient } from "./patient-selection";
 import { fillTemplate, firstNameOf, smsLength, TEMPLATE_FIELDS } from "@/lib/notify/sms-text";
 
-type Audience = "individual" | "selected_patients" | "appointments_on_date" | "appointments_in_closure" | "active_patients" | "selected_numbers";
+type Audience = "individual" | "selected_patients" | "appointments_on_date" | "appointments_in_closure" | "active_patients" | "registered_between" | "selected_numbers";
 type Closure = { id: string; label: string };
 type Excluded = Record<string, number>;
 type Preview = {
@@ -48,6 +48,17 @@ const EXCLUSION_LABEL: Record<string, string> = {
   too_long: "message too long once filled in",
 };
 
+// The calendar month before today, as practice-local dates: a sensible first window.
+// `tomorrow` is the composer's default appointment date.
+function previousMonth(tomorrow: string): [string, string] {
+  const [ty, tm, td] = tomorrow.split("-").map(Number) as [number, number, number];
+  const today = new Date(Date.UTC(ty, tm - 1, td - 1));
+  const y = today.getUTCFullYear(), m = today.getUTCMonth() + 1;
+  const first = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+  const last = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10);
+  return [first, last];
+}
+
 export function SmsComposer({
   defaultDate,
   routineAvailable,
@@ -68,6 +79,8 @@ export function SmsComposer({
   const [date, setDate] = useState(defaultDate);
   const [closureId, setClosureId] = useState(closures[0]?.id ?? "");
   const [numbers, setNumbers] = useState("");
+  const [registeredFrom, setRegisteredFrom] = useState(() => previousMonth(defaultDate)[0]);
+  const [registeredTo, setRegisteredTo] = useState(() => previousMonth(defaultDate)[1]);
   const [template, setTemplate] = useState<Template>(initialPatient ? "Medical aid submission" : "Appointment reminder");
   const [message, setMessage] = useState(templates[template]);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -108,6 +121,7 @@ export function SmsComposer({
     ["appointments_on_date", "Patients booked on a date"],
     ["appointments_in_closure", "Patients booked during a closure"],
     ["active_patients", "All active patients with a cellphone number"],
+    ["registered_between", "Patients registered between two dates"],
     ...(isDoctor ? ([["selected_numbers", "Custom cellphone numbers (up to 50)"]] as [Audience, string][]) : []),
   ];
 
@@ -141,6 +155,8 @@ export function SmsComposer({
           date: audience === "appointments_on_date" ? date : undefined,
           closureId: audience === "appointments_in_closure" ? closureId : undefined,
           numbers: audience === "selected_numbers" ? numbers : undefined,
+          registeredFrom: audience === "registered_between" ? registeredFrom : undefined,
+          registeredTo: audience === "registered_between" ? registeredTo : undefined,
           message,
           dryRun,
         }),
@@ -218,7 +234,24 @@ export function SmsComposer({
             value={numbers} onChange={(e) => change(setNumbers)(e.target.value)} />
         </div>
       ) : null}
-      {audience === "active_patients" ? (
+      {audience === "registered_between" ? (
+        <div className="flex flex-wrap gap-4">
+          <div>
+            <label className="label" htmlFor="sms-registered-from">Registered from</label>
+            <input id="sms-registered-from" type="date" className="input !w-auto" value={registeredFrom}
+              onChange={(e) => change(setRegisteredFrom)(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="sms-registered-to">Registered to (inclusive)</label>
+            <input id="sms-registered-to" type="date" className="input !w-auto" value={registeredTo}
+              onChange={(e) => change(setRegisteredTo)(e.target.value)} />
+          </div>
+          <p className="text-xs text-text-secondary basis-full">
+            Active patients whose file was created in DTM on these dates. Check recipients to see how many before submitting.
+          </p>
+        </div>
+      ) : null}
+      {audience === "active_patients" || audience === "registered_between" ? (
         <p className="text-xs text-state-warning">
           Use this for practice information patients expect (closures, a change of rooms). Promotions need each
           patient&rsquo;s opt-in under POPIA section 69. Patients who turned announcements off are left out.
@@ -243,7 +276,7 @@ export function SmsComposer({
       </fieldset>
       {routine && !routineAvailable && <p role="status">This notice needs standing doctor approval and an available SMS service.</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn-secondary" disabled={busy !== null || (selection && selected.length === 0) || (routine && !routineAvailable) || !message.trim() || unsupported.length > 0 || (audience === "appointments_in_closure" && !closureId) || (audience === "selected_numbers" && !numbers.trim()) || (audience === "appointments_on_date" && !date)} onClick={() => call(true)}>
+        <button type="button" className="btn-secondary" disabled={busy !== null || (selection && selected.length === 0) || (routine && !routineAvailable) || !message.trim() || unsupported.length > 0 || (audience === "appointments_in_closure" && !closureId) || (audience === "selected_numbers" && !numbers.trim()) || (audience === "appointments_on_date" && !date) || (audience === "registered_between" && (!registeredFrom || !registeredTo || registeredFrom > registeredTo))} onClick={() => call(true)}>
           {busy === "preview" ? "Checking…" : "Check recipients"}
         </button>
         {preview && preview.recipients > 0 && !preview.overRecipientLimit && <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => call(false)}>

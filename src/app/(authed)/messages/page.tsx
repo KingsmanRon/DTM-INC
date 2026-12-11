@@ -15,26 +15,32 @@ export const dynamic = "force-dynamic";
 const sections = { compose: "Compose", history: "Message history", campaigns: "Campaigns",
   approvals: "Campaign approvals", automations: "Automated communications", settings: "Communication settings" };
 type Section = keyof typeof sections;
-const audiences: Record<string, string> = { appointments_on_date: "Appointments on a date", appointments_in_closure: "Appointments during closure", active_patients: "Active patients", registered_patients: "Registered patients", selected_numbers: "Selected cellphone numbers" };
+const audiences: Record<string, string> = { appointments_on_date: "Appointments on a date", appointments_in_closure: "Appointments during closure", active_patients: "Active patients", registered_patients: "Registered patients", registered_between: "Patients registered in a date range", selected_numbers: "Selected cellphone numbers" };
 const statusLabels: Record<string, string> = { draft: "Awaiting approval", scheduled: "Approved and queued", sending: "Sending", completed: "Finished", cancelled: "Cancelled", queued: "Queued", claimed: "Processing", submitted: "Submitted", sent: "Sent", delivered: "Delivered", failed: "Failed", unknown: "Delivery unconfirmed", needs_review: "Needs review", suppressed: "Excluded", stale: "Sending window closed" };
 const purposeLabels: Record<string, string> = { medical_aid_submission: "Medical aid submission", campaign: "Campaign", booking_confirmation: "Booking confirmation", appointment_reminder: "Appointment reminder", appointment_cancellation: "Cancellation", appointment_rescheduled: "Rescheduled appointment", birthday: "Birthday message" };
+// Shows the window a registration-date campaign targets, so the approver sees it.
+function audienceLabel(audience: string, params?: Record<string, string> | null) {
+  const label = audiences[audience] ?? "Broadcast";
+  const from = params?.registered_from, to = params?.registered_to;
+  return audience === "registered_between" && from && to ? `Patients registered ${from} to ${to}` : label;
+}
 const dateTime = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Johannesburg" });
 const empty = "card text-sm text-text-secondary";
 const rows = "divide-y divide-border-subtle rounded-lg border border-border-subtle bg-surface-elevated text-sm";
 
 async function CampaignList({ isDoctor, approvals }: { isDoctor: boolean; approvals: boolean }) {
   const db = await getSupabaseServer();
-  const columns = "id,reference,audience,message_template,status,recipient_count,segment_total,created_at";
+  const columns = "id,reference,audience,audience_params,message_template,status,recipient_count,segment_total,created_at";
   let query = db.from(isDoctor ? "doctor_sms_campaigns" : "sms_campaigns").select(isDoctor ? columns + ",snapshot_sha256,estimated_credits" : columns);
   if (approvals) query = query.eq("status", "draft");
   const { data, error } = await query.order("created_at", { ascending: approvals }).limit(25)
-    .returns<{ id: string; reference: string; audience: string; message_template: string; status: string; recipient_count: number; segment_total: number; created_at: string; estimated_credits?: number; snapshot_sha256?: string }[]>();
+    .returns<{ id: string; reference: string; audience: string; audience_params?: Record<string, string> | null; message_template: string; status: string; recipient_count: number; segment_total: number; created_at: string; estimated_credits?: number; snapshot_sha256?: string }[]>();
   if (error) return <p role="alert">Campaigns could not be loaded. Refresh to try again.</p>;
   if (!data?.length) return <p className={empty}>{approvals ? "No campaigns are waiting for approval." : "No campaigns yet."}</p>;
   return <ul className={rows}>{data.map(c => <li key={c.id} className="p-4 space-y-2">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><strong>{c.reference}</strong><span>{statusLabels[c.status]}</span></div>
     <p className="whitespace-pre-wrap break-words">{c.message_template}</p>
-    <p className="text-text-secondary">{audiences[c.audience]} · {c.recipient_count} recipients · {c.segment_total} SMS parts
+    <p className="text-text-secondary">{audienceLabel(c.audience, c.audience_params)} · {c.recipient_count} recipients · {c.segment_total} SMS parts
       {isDoctor && c.estimated_credits !== undefined && ` · ${c.estimated_credits} credits`} · {dateTime.format(new Date(c.created_at))}</p>
     <CampaignActions campaign={c} isDoctor={isDoctor} />
   </li>)}</ul>;

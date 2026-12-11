@@ -5,8 +5,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildRecipients, loadAudience, loadOptOuts, type Audience, type Resolution } from "@/lib/notify/recipients";
 
 export type CampaignInput = {
-  audience: "appointments_on_date" | "appointments_in_closure" | "active_patients" | "selected_numbers" | "registered_patients";
+  audience: "appointments_on_date" | "appointments_in_closure" | "active_patients" | "selected_numbers" | "registered_patients" | "registered_between";
   patientIds?: string[];
+  registeredFrom?: string;
+  registeredTo?: string;
   date?: string;
   closureId?: string;
   numbers?: string;
@@ -23,6 +25,8 @@ export function toAudience(i: CampaignInput): Audience {
       return { audience: i.audience, numbers: i.numbers ?? "" };
     case "registered_patients":
       return { audience: i.audience, patientIds: i.patientIds ?? [] };
+    case "registered_between":
+      return { audience: i.audience, from: i.registeredFrom!, to: i.registeredTo! };
     case "active_patients":
       return { audience: "active_patients" };
   }
