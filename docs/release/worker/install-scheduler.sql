@@ -32,6 +32,7 @@ begin
       null,null)::dtm_scheduler.http_request);
     perform dtm_scheduler.http_reset_curlopt();
     if reply.status <> 200 or (reply.content::jsonb->'ok') is distinct from 'true'::jsonb
+       or (reply.content::jsonb->>'halted') is not null
     then raise exception 'Tick unsuccessful'; end if;
   exception when others then
     perform dtm_scheduler.http_reset_curlopt();
