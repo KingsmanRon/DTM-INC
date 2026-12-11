@@ -1,16 +1,17 @@
 -- Campaign audience: active patients whose DTM file was created in a date window.
 -- patients.created_at is when the file was created in DTM. Files imported in
 -- bulk carry their import time, not the date the patient first registered.
+-- Safe to run more than once.
 begin;
 
-alter table public.sms_campaigns drop constraint sms_campaigns_audience_check,
+alter table public.sms_campaigns drop constraint if exists sms_campaigns_audience_check,
   add constraint sms_campaigns_audience_check check (audience in
     ('active_patients','appointments_on_date','appointments_in_closure','selected_numbers',
      'registered_patients','registered_between'));
 
 -- Same eligibility and preference as announcement_recipients, limited to files
 -- created in [p_from, p_to). Paged by id so nothing is skipped or repeated.
-create function public.registration_window_recipients(p_from timestamptz, p_to timestamptz, p_after uuid, p_limit int)
+create or replace function public.registration_window_recipients(p_from timestamptz, p_to timestamptz, p_after uuid, p_limit int)
 returns table (patient_id uuid, first_names text, phone text, is_minor boolean, sms_announcements boolean)
 language sql
 stable
