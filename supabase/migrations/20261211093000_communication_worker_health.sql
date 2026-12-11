@@ -76,3 +76,38 @@ revoke all on function public.communication_queue_health(), public.communication
   public.finish_communication_worker_run(uuid,boolean,integer,integer,integer,integer,text) from public, anon, authenticated;
 grant execute on function public.communication_queue_health(), public.communication_worker_health(),
   public.finish_communication_worker_run(uuid,boolean,integer,integer,integer,integer,text) to service_role;
+
+-- A concurrent negative lookup may only advance the lookup round it read.
+-- Apply an accepted message's reported cost and status in the same transaction.
+create function public.settle_sms_lookup(
+  p_id uuid, p_checks integer, p_found boolean, p_provider_message_id text, p_provider_status text, p_credits numeric
+) returns text language plpgsql security invoker set search_path = '' as $$
+declare
+  dispatch public.sms_dispatches%rowtype;
+  outcome text;
+begin
+  select * into dispatch from public.sms_dispatches where id = p_id for update;
+  if not found or dispatch.status <> 'unknown' then return 'ignored'; end if;
+  if not p_found and (dispatch.reconcile_checks <> p_checks or dispatch.next_check_at > now()) then
+    return 'ignored';
+  end if;
+  outcome := public.record_sms_reconcile(p_id, p_found, p_provider_message_id, p_provider_status);
+  if outcome='submitted' and p_credits is not null then
+    update public.sms_dispatches set actual_credits = coalesce(actual_credits,p_credits)
+    where id = p_id;
+  end if;
+  return outcome;
+end $$;
+revoke all on function public.settle_sms_lookup(uuid,integer,boolean,text,text,numeric) from public,anon,authenticated;
+grant execute on function public.settle_sms_lookup(uuid,integer,boolean,text,text,numeric) to service_role;
+
+create or replace function public.sms_dispatches_to_poll(p_limit int default 50)
+returns table (id uuid, provider_message_id text)
+language sql stable security definer set search_path = '' as $$
+  select d.id, d.provider_message_id from public.sms_dispatches d
+  where (d.status in ('submitted','sent') or (d.status in ('delivered','failed') and d.actual_credits is null))
+    and d.provider_message_id is not null
+    and d.submitted_at between now() - interval '3 days' and now() - interval '30 minutes'
+    and d.updated_at < now() - interval '30 minutes'
+  order by d.updated_at limit greatest(1, least(p_limit, 200))
+$$;

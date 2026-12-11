@@ -165,8 +165,8 @@ describe("runCommunicationsTick: reconciliation and polling", () => {
   it("settles unknown messages by reference: found, not found, provider unavailable", async () => {
     const db = fakeAdmin({
       claim_sms_dispatches: () => ({ data: [] }),
-      sms_dispatches_to_reconcile: () => ({ data: [{ id: "a" }, { id: "b" }, { id: "c" }] }),
-      record_sms_reconcile: () => ({ data: "ok" }),
+      sms_dispatches_to_reconcile: () => ({ data: [{ id: "a", reconcile_checks: 0 }, { id: "b", reconcile_checks: 1 }, { id: "c", reconcile_checks: 0 }] }),
+      settle_sms_lookup: () => ({ data: "ok" }),
     });
     const p = provider({
       findByReference: vi.fn(async (ref: string) => {
@@ -176,10 +176,10 @@ describe("runCommunicationsTick: reconciliation and polling", () => {
       }),
     });
     const r = await runCommunicationsTick({ admin: db.admin, provider: p, practiceName: "P", deadline: deadline() });
-    const recs = db.calls.filter((c) => c.name === "record_sms_reconcile").map((c) => c.args);
+    const recs = db.calls.filter((c) => c.name === "settle_sms_lookup").map((c) => c.args);
     expect(recs).toEqual([
-      { p_id: "a", p_found: true, p_provider_message_id: "pa", p_provider_status: "DELIVERED" },
-      { p_id: "b", p_found: false, p_provider_message_id: null, p_provider_status: null },
+      { p_id: "a", p_checks: 0, p_credits: 1, p_found: true, p_provider_message_id: "pa", p_provider_status: "DELIVERED" },
+      { p_id: "b", p_checks: 1, p_credits: null, p_found: false, p_provider_message_id: null, p_provider_status: null },
     ]);
     // "c" could not be checked: it stays unknown for the next tick, never resent.
     expect(r.reconciled).toBe(2);
@@ -200,7 +200,7 @@ describe("runCommunicationsTick: reconciliation and polling", () => {
     await runCommunicationsTick({ admin: db.admin, provider: p, practiceName: "P", deadline: deadline() });
     const applied = db.calls.filter((c) => c.name === "apply_sms_status").map((c) => c.args);
     expect(applied).toEqual([
-      { p_provider_message_id: "pa", p_provider_status: "DELIVERED", p_credits: 2, p_source: "poll", p_event_key: "poll:a:DELIVERED" },
+      { p_provider_message_id: "pa", p_provider_status: "DELIVERED", p_credits: 2, p_source: "poll", p_event_key: "poll:a:DELIVERED:2" },
     ]);
     expect(db.calls.filter((c) => c.name === "touch_sms_dispatch")).toHaveLength(2);
   });
