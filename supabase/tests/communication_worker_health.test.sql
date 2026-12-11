@@ -33,8 +33,8 @@ select is(public.record_sms_results((select claim_token from claimed_outcomes li
 select is((select status from public.sms_dispatches where id='00000000-0000-4000-8000-000000000004'),'needs_review','unrecognised whole-request 4xx waits for a person');
 select is((select last_error from public.sms_dispatches where id='00000000-0000-4000-8000-000000000004'),'http_400:INVALID_REQUEST','status and provider code persisted');
 select ok((select next_check_at is null and final_at is null from public.sms_dispatches where id='00000000-0000-4000-8000-000000000004'),'review is neither reconciled nor final');
-select is((select count(*)::int from public.claim_sms_dispatches(10,120) where id='00000000-0000-4000-8000-000000000004'),0,'a reviewed message is never claimed again automatically');
 select is((select status||'/'||last_error from public.sms_dispatches where id='00000000-0000-4000-8000-000000000005'),'queued/insufficient_credits:http_402','credit refusal requeued with its reason');
+select is((select count(*)::int from public.claim_sms_dispatches(10,120) where id='00000000-0000-4000-8000-000000000004'),0,'a reviewed message is never claimed again automatically');
 insert into public.communication_worker_runs(id) values ('00000000-0000-4000-8000-000000000006');
 select public.finish_communication_worker_run('00000000-0000-4000-8000-000000000006',false,2,0,1,1,'provider_rejected');
 select is((select halt_reason from public.communication_worker_runs where id='00000000-0000-4000-8000-000000000006'),'provider_rejected','provider rejection is a recordable halt');
