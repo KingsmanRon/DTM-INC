@@ -52,3 +52,6 @@ jobs:
 
       - name: Qualify private cron transport and concurrent SMS claims
         run: bash scripts/release/qualify-worker.sh
+      - name: Check worker alert thresholds
+        run: |
+          docker run --rm -v "$PWD/docs/release/worker:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules alert-rules.test.yml
