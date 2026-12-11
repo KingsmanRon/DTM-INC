@@ -19,15 +19,17 @@ export type OutgoingSms = {
 //   unknown    it may or may not have been accepted: reconcile by reference
 //   released   certainly not accepted, and worth retrying (auth, rate limit,
 //              no credit): back to the queue, attempt not counted
+//   needs_review  certainly not accepted, for a reason DTM does not recognise:
+//              held for a person to requeue or mark failed (never automatic)
 export type SubmitOutcome = {
   id: string;
-  outcome: "submitted" | "rejected" | "unknown" | "released";
+  outcome: "submitted" | "rejected" | "unknown" | "released" | "needs_review";
   provider_message_id?: string;
   error?: string;
 };
 
 // Why the worker must stop submitting for this tick.
-export type SubmitHalt = null | "auth" | "rate_limited" | "insufficient_credits" | "not_configured";
+export type SubmitHalt = null | "auth" | "rate_limited" | "insufficient_credits" | "not_configured" | "provider_rejected";
 export type SubmitResult = { outcomes: SubmitOutcome[]; halt: SubmitHalt };
 
 // Canonical delivery statuses. The database (apply_sms_status) understands

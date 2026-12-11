@@ -11,7 +11,7 @@ create table public.communication_worker_runs (
   released integer not null default 0,
   awaiting_reconciliation integer,
   oldest_overdue_at timestamptz,
-  halt_reason text check (halt_reason in ('auth','rate_limited','insufficient_credits','not_configured'))
+  halt_reason text check (halt_reason in ('auth','rate_limited','insufficient_credits','not_configured','provider_rejected'))
 );
 create index communication_worker_runs_started on public.communication_worker_runs (started_at desc);
 alter table public.communication_worker_runs enable row level security;
@@ -111,3 +111,65 @@ language sql stable security definer set search_path = '' as $$
     and d.updated_at < now() - interval '30 minutes'
   order by d.updated_at limit greatest(1, least(p_limit, 200))
 $$;
+
+-- Provider outcomes. Adds 'needs_review': the provider refused the whole
+-- request for a reason DTM does not recognise. Nothing was accepted, so the
+-- message is neither retried automatically nor failed: a doctor requeues it or
+-- marks it failed (resolve_sms_dispatch). The stored reason is the HTTP status
+-- and the provider's error code only (e.g. 'http_400:INVALID'), never text.
+--   submitted     provider returned a message id
+--   rejected      provider refused this message (definite: not sent)
+--   unknown       no trustworthy answer (timeout, 5xx, network): reconcile first
+--   released      refused before accepting anything, worth retrying (auth,
+--                 rate limit, insufficient credit): back to the queue, attempt not counted
+--   needs_review  refused before accepting anything, reason unrecognised: a person decides
+create or replace function public.record_sms_results(p_claim_token uuid, p_results jsonb)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r jsonb;
+  v_n int := 0;
+begin
+  for r in select * from jsonb_array_elements(coalesce(p_results, '[]'::jsonb)) loop
+    update public.sms_dispatches d set
+      status = case r ->> 'outcome'
+                 when 'submitted' then 'submitted'
+                 when 'rejected' then 'failed'
+                 when 'released' then 'queued'
+                 when 'needs_review' then 'needs_review'
+                 else 'unknown' end,
+      provider_message_id = case when r ->> 'outcome' = 'submitted' then nullif(r ->> 'provider_message_id', '') end,
+      submitted_at = case when r ->> 'outcome' = 'submitted' then now() end,
+      final_at     = case when r ->> 'outcome' = 'rejected' then now() end,
+      attempts     = case when r ->> 'outcome' = 'released' then greatest(d.attempts - 1, 0) else d.attempts end,
+      next_check_at = case when r ->> 'outcome' not in ('submitted', 'rejected', 'released', 'needs_review')
+                           then now() + interval '10 minutes' end,
+      last_error   = left(nullif(r ->> 'error', ''), 200),
+      claim_token = null, claim_expires_at = null,
+      claimed_at  = case when r ->> 'outcome' = 'released' then null else d.claimed_at end,
+      updated_at = now()
+    where d.id = (r ->> 'id')::uuid and d.claim_token = p_claim_token and d.status = 'claimed';
+    v_n := v_n + case when found then 1 else 0 end;
+    -- A delivery report can arrive before this response is recorded; apply
+    -- the latest one that could not be matched at the time.
+    if found and r ->> 'outcome' = 'submitted' then
+      perform public.apply_sms_status(e.provider_message_id, e.provider_status, null, 'webhook', 'replay:' || e.id)
+         from (select x.id, x.provider_message_id, x.provider_status from public.sms_delivery_events x
+                where x.provider_message_id = r ->> 'provider_message_id' and x.dispatch_id is null
+                order by x.id desc limit 1) e;
+    end if;
+  end loop;
+
+  -- A campaign is complete when none of its messages can still be sent.
+  update public.sms_campaigns c set status = 'completed', completed_at = now()
+   where c.status = 'sending'
+     and not exists (select 1 from public.sms_dispatches d
+                      where d.campaign_id = c.id and d.status in ('queued', 'claimed', 'unknown'));
+  return v_n;
+end;
+$$;
+revoke all on function public.record_sms_results(uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.record_sms_results(uuid, jsonb) to service_role;

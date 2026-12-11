@@ -37,6 +37,13 @@ describe("scheduled communications heartbeat", () => {
       p_ok: false, p_claimed: 1, p_submitted: 0, p_released: 1, p_halt: "insufficient_credits",
     }));
   });
+  it("counts messages held for review as failed and records the provider_rejected halt", async () => {
+    db.tick.mockResolvedValue({ claimed: 3, submitted: 0, rejected: 1, needs_review: 2, released: 0, halted: "provider_rejected", errors: [] });
+    expect((await GET(request("synthetic-only"))).status).toBe(503);
+    expect(db.finish).toHaveBeenCalledWith("finish_communication_worker_run", expect.objectContaining({
+      p_ok: false, p_claimed: 3, p_failed: 3, p_halt: "provider_rejected",
+    }));
+  });
   it("does not dispatch if persistent telemetry is unavailable", async () => {
     db.begin.mockResolvedValue({ data: null, error: {} });
     expect((await GET(request("synthetic-only"))).status).toBe(503);

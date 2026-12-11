@@ -30,6 +30,17 @@ describe("communications monitor", () => {
     expect(metrics).toContain("last_success_timestamp_seconds 0\n");
     expect(metrics).toContain("low_credits 1\n");
     expect(metrics).toContain("manual_review 1\n");
+    expect(metrics).toContain("dtm_communications_sms_credit_balance 99\n");
+  });
+  it("exports the sending user's balance as a numeric gauge, and omits it when unreadable", async () => {
+    deps.balance.mockResolvedValueOnce(1234.5).mockRejectedValueOnce(new Error("http_500"));
+    const ok = await (await GET(request("fixture-monitor"))).text();
+    expect(ok).toContain("dtm_communications_sms_credit_balance 1234.5\n");
+    expect(ok).toContain("balance_unavailable 0\n");
+    const failed = await (await GET(request("fixture-monitor"))).text();
+    expect(failed).not.toContain("sms_credit_balance");
+    expect(failed).toContain("balance_unavailable 1\n");
+    expect(failed).toContain("provider_auth_failure 0\n");
   });
   it("distinguishes a balance at the threshold from failed provider authentication", async () => {
     deps.balance.mockResolvedValueOnce(100).mockRejectedValueOnce(new Error("http_401"));
@@ -37,5 +48,6 @@ describe("communications monitor", () => {
     const failure = await (await GET(request("fixture-monitor"))).text();
     expect(failure).toContain("provider_auth_failure 1\n");
     expect(failure).toContain("balance_unavailable 1\n");
+    expect(failure).not.toContain("sms_credit_balance");
   });
 });

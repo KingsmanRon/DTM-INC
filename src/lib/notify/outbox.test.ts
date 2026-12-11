@@ -107,6 +107,24 @@ describe("runCommunicationsTick: sending", () => {
     }
   );
 
+  it("an unrecognised provider refusal holds the batch for review and stops claiming", async () => {
+    const db = fakeAdmin({
+      claim_sms_dispatches: () => ({ data: claimed(100) }),
+      record_sms_results: () => ({ data: 100 }),
+    });
+    const p = provider({
+      submit: vi.fn(async (m: OutgoingSms[]) => ({
+        halt: "provider_rejected" as const,
+        outcomes: m.map((x) => ({ id: x.dispatchId, outcome: "needs_review" as const, error: "http_400:BAD_REQUEST" })),
+      })),
+    });
+    const r = await runCommunicationsTick({ admin: db.admin, provider: p, practiceName: "P", deadline: deadline() });
+    expect(r).toMatchObject({ halted: "provider_rejected", needs_review: 100, released: 0, rejected: 0 });
+    expect(db.names().filter((n) => n === "claim_sms_dispatches")).toHaveLength(1);
+    const rec = db.calls.find((c) => c.name === "record_sms_results")!;
+    expect((rec.args.p_results as { outcome: string; error: string }[]).every((o) => o.outcome === "needs_review" && o.error === "http_400:BAD_REQUEST")).toBe(true);
+  });
+
   it("interrupted dispatch: an adapter crash records nothing and never resubmits in the same tick", async () => {
     const db = fakeAdmin({ claim_sms_dispatches: () => ({ data: claimed(2) }) });
     const p = provider({ submit: vi.fn(async () => Promise.reject(new TypeError("boom"))) });

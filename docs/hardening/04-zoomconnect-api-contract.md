@@ -73,7 +73,7 @@ every message was accepted.** Each element is judged on its own:
 | --- | --- |
 | `messageId` present, no `error` | `submitted` |
 | `error` present, no `messageId` | `rejected` (final) |
-| `error` mentions credit or balance | `released`, and the worker halts `insufficient_credits` |
+| `error` explicitly says credit is insufficient/exhausted | `released` (`insufficient_credits:message`), and the worker halts `insufficient_credits` |
 | both present | `unknown`: reconcile |
 | neither present | `unknown`: reconcile |
 | array missing, not an array, or wrong length; body not JSON | every message `unknown` |
@@ -84,10 +84,14 @@ Whole-request failures:
 | --- | --- |
 | 401 / 403 | all `released`; halt `auth` |
 | 429 | all `released`; halt `rate_limited` |
-| 402, or a 4xx whose message mentions credit or balance | all `released`; halt `insufficient_credits` |
-| other 4xx | all `rejected` (final, so a malformed request cannot loop) |
+| 402, or a 4xx whose `code` or message explicitly says credit is insufficient | all `released` (`insufficient_credits:http_<status>[:<code>]`); halt `insufficient_credits` |
+| other 4xx | all `needs_review` (`http_<status>[:<code>]`); halt `provider_rejected`. Not retried, not failed: the doctor requeues or marks failed |
 | 5xx | all `unknown` |
 | timeout (15 s, ours) or dropped connection | all `unknown` |
+
+Only the HTTP status and the `RestErrorDTO.code` (a short token; anything
+with spaces or a run of 6+ digits is dropped) are stored in `last_error`.
+Message text is used to classify and then discarded.
 
 *Unverified:* how Zoom Connect reports insufficient credit. Neither the
 Swagger nor the snippets document it. DTM handles it as an HTTP 402, as a

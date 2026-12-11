@@ -88,6 +88,7 @@ export type TickReport = {
   rejected: number;
   unknown: number;
   released: number;
+  needs_review: number;
   budgetBlocked: boolean;
   halted: SubmitHalt;
   reconciled: number;
@@ -136,6 +137,7 @@ export async function runCommunicationsTick(deps: TickDeps): Promise<TickReport>
     rejected: 0,
     unknown: 0,
     released: 0,
+    needs_review: 0,
     budgetBlocked: false,
     halted: null,
     reconciled: 0,

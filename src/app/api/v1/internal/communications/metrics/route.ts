@@ -22,8 +22,11 @@ export async function GET(req: NextRequest) {
     let authFailed = row.provider_auth;
     let lowCredits = row.credit_halt;
     let balanceUnavailable = false;
+    // Balance of the Zoom Connect user whose credentials send the SMS (the
+    // same email/token as /sms/send-bulk), not the parent account's.
+    let balance: number | null = null;
     try {
-      const balance = await getSmsProvider().getBalance();
+      balance = await getSmsProvider().getBalance();
       lowCredits ||= balance < Number(row.low_credit_threshold);
     } catch (err) {
       balanceUnavailable = true;
@@ -34,7 +37,9 @@ export async function GET(req: NextRequest) {
       last_success_timestamp_seconds: row.last_success ? seconds(row.last_success) : 0,
       oldest_overdue_seconds: row.oldest_overdue_at ? Math.max(0, Date.now()/1000 - seconds(row.oldest_overdue_at)) : 0,
       consecutive_failures: row.consecutive_failures, manual_review: row.manual_review,
-      provider_auth_failure: Number(authFailed), low_credits: Number(lowCredits), balance_unavailable: Number(balanceUnavailable)
+      provider_auth_failure: Number(authFailed), low_credits: Number(lowCredits), balance_unavailable: Number(balanceUnavailable),
+      // Absent (not 0) when the balance cannot be read: balance_unavailable says why.
+      ...(balance === null ? {} : { sms_credit_balance: balance }),
     };
     return new Response(Object.entries(metrics).map(([k,v]) => `dtm_communications_${k} ${v}\n`).join(""),
       { headers: { "Content-Type": "text/plain; version=0.0.4", "Cache-Control": "no-store" } });
