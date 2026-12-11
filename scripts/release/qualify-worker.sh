@@ -19,6 +19,8 @@ node -e '
 ' &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
+# Wait for the fixture to listen before making the first database call.
+curl --silent --show-error --retry 5 --retry-connrefused --output /dev/null http://127.0.0.1:3999/tick
 sql -c 'create extension if not exists pg_cron'
 sed "s|https://dtmhealth.co.za/api/v1/internal/communications/tick|http://$gateway:3999/tick|" \
   docs/release/worker/install-scheduler.sql > "$fixture/install.sql"

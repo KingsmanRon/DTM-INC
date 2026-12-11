@@ -31,15 +31,18 @@ begin
       array[row('Authorization','Bearer ' || bearer)::dtm_scheduler.http_header],
       null,null)::dtm_scheduler.http_request);
     perform dtm_scheduler.http_reset_curlopt();
-    if reply.status <> 200 or (reply.content::jsonb->'ok') is distinct from 'true'::jsonb
-       or (reply.content::jsonb->>'halted') is not null
-    then raise exception 'Tick unsuccessful'; end if;
   exception when others then
     perform dtm_scheduler.http_reset_curlopt();
     -- Omit upstream response bodies, headers and extension diagnostics from cron history.
-    raise exception 'DTM communications tick unsuccessful';
+    raise exception 'DTM communications transport failed (%)', SQLSTATE;
   end;
-end $$;
+  if reply.status is distinct from 200 then raise exception 'DTM worker HTTP %', reply.status; end if;
+  begin
+    if coalesce(reply.content::jsonb @> '{"ok":true}',false) and (reply.content::jsonb ->> 'halted') is null then return; end if;
+  exception when invalid_text_representation then null;
+  end;
+  raise exception 'DTM worker reported an unsuccessful execution';
+end $;
 revoke all on function dtm_scheduler.tick() from public,anon,authenticated,service_role;
 do $$
 declare job_id bigint;
